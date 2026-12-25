@@ -1,6 +1,6 @@
 // Shown when the version at the bottom of the site is clicked.
 export const changelog: { version: string; date: string; changes: string[] }[] = [
-	{ version: '3.3.0', date: '2026-12-25', changes: ['Animated album covers from Apple Music', 'apple covers are cached now'] },
+	{ version: '3.3.0', date: '2026-12-25', changes: ['Animated album covers from Apple Music', 'apple covers are cached now', 'major codebase cleanup'] },
 	{ version: '3.2.11', date: '2026-12-24', changes: ['added privacy policy'] },
 	{ version: '3.2.10', date: '2026-12-24', changes: ['bug fixes'] },
 	{ version: '3.2.9', date: '2026-12-24', changes: ['added a little status indicator on the music page', 'it basically shows how much listenbrainz sucks'] },
