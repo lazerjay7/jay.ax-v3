@@ -1,0 +1,448 @@
+// The owner's listening, from ListenBrainz: https://listenbrainz.readthedocs.io/en/latest/users/api/
+// Answers are shared between visitors, so a busy day here doesn't mean a busy day there.
+import { Agent, request } from 'node:https';
+import { listenbrainz } from '#lib/content.ts';
+import type { Range, Recent, Source, Top, Track } from '#lib/music.ts';
+import { animated } from './animated.ts';
+import { appleCover, cover, type Stored } from './covers.ts';
+import { fromApple, genres, year, type Meta } from './genres.ts';
+import { fresh, read, save, stored } from './lookups.ts';
+import { behind, merge, seen } from './plays.ts';
+
+type Art = { caa_id?: number | null; caa_release_mbid?: string | null };
+type RawAlbum = Art & { release_group_name: string; release_group_mbid?: string | null; artist_name: string; listen_count: number };
+type RawSong = Art & { track_name: string; artist_name: string; release_name?: string | null; recording_mbid?: string | null; listen_count: number };
+type RawArtist = { artist_name: string; artist_mbid?: string | null; listen_count: number };
+export type RawTrack = {
+	listened_at?: number;
+	track_metadata: { track_name: string; artist_name: string; release_name?: string; additional_info?: { release_artist_name?: string; duration_ms?: number; duration?: number }; mbid_mapping?: (Art & { recording_mbid?: string }) | null };
+};
+type Song = { artistId?: number; artistName: string; trackName?: string; collectionName?: string; collectionArtistName?: string; artworkUrl100?: string; trackViewUrl?: string; collectionViewUrl?: string; primaryGenreName?: string; releaseDate?: string };
+
+type Kept = { until: number; value: Promise<unknown>; good?: { v: unknown } };
+const kept = new Map<string, Kept>();
+
+/**
+ * Remembers an answer for `secs`, shared by everyone who asks. A failure is remembered too, for a minute
+ * at most (5 seconds if `secs` depends on the answer), so a service that's struggling isn't asked again by every visitor. Until a refresh works,
+ * the last good answer is used. `secs` can depend on the answer.
+ */
+function keep<T>(key: string, secs: number | ((v: T) => number), get: () => Promise<T>): Promise<T> {
+	const old = kept.get(key);
+	if (old && old.until > Date.now()) return old.value as Promise<T>;
+	// Infinity means still being fetched, so it's always shared.
+	const entry: Kept = { until: Infinity, value: Promise.resolve(), good: old?.good };
+	entry.value = get().then(
+		(v) => {
+			entry.good = { v };
+			entry.until = Date.now() + (typeof secs === 'number' ? secs : secs(v)) * 1000;
+			return v;
+		},
+		(e) => {
+			entry.until = Date.now() + (typeof secs === 'number' ? Math.min(secs, 60) : 5) * 1000;
+			if (entry.good) return entry.good.v;
+			throw e;
+		}
+	);
+	kept.delete(key); // so the oldest is always first
+	kept.set(key, entry);
+	if (kept.size > 200) kept.delete(kept.keys().next().value!);
+	return entry.value as Promise<T>;
+}
+
+/** Like `keep`, but the last good answer is on disk too, for when a service is down just after a restart. */
+function keepSaved<T>(key: string, secs: number, get: () => Promise<T>): Promise<T> {
+	if (!kept.has(key)) {
+		const old = read<T>([key]).get(key);
+		if (old?.value) kept.set(key, { until: 0, value: Promise.resolve(), good: { v: old.value } });
+	}
+	return keep(key, secs, async () => {
+		const v = await get();
+		save([[key, v]]);
+		return v;
+	});
+}
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+// Connecting to ListenBrainz can take 8 seconds or more, which is slower than my E46 gets to 60. Once connected, it answers
+// in a tenth of one. So everything shares one connection, which stays open as long as it's used every 15 seconds. `fetch` would close it after 4.
+const line = new Agent({ keepAlive: true, maxSockets: 1, autoSelectFamilyAttemptTimeout: 2000 });
+const CONNECT = 12_000;
+const ANSWER = 3000;
+
+function send(path: string, body?: unknown) {
+	return new Promise<{ status: number; wait: number; text: string }>((done, fail) => {
+		const data = body ? JSON.stringify(body) : undefined;
+		const req = request(`https://api.listenbrainz.org/1/${path}`, {
+			agent: line, method: data ? 'POST' : 'GET',
+			headers: { 'user-agent': 'personal-site-music/1.0', ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) }
+		});
+		let timer: ReturnType<typeof setTimeout>;
+		const limit = (ms: number) => {
+			clearTimeout(timer);
+			timer = setTimeout(() => req.destroy(new Error('ListenBrainz is too slow')), ms);
+		};
+		// Waiting for a turn doesn't count, and connecting gets longer than answering does.
+		req.on('socket', (socket) => {
+			if (req.reusedSocket) return limit(ANSWER);
+			limit(CONNECT);
+			socket.once('secureConnect', () => limit(ANSWER));
+		});
+		req.on('close', () => clearTimeout(timer));
+		req.on('error', fail);
+		req.on('response', (res) => {
+			let text = '';
+			res.setEncoding('utf8').on('data', (part) => (text += part)).on('error', fail);
+			res.on('end', () => done({ status: res.statusCode ?? 0, wait: Number(res.headers['x-ratelimit-reset-in']) || 5, text }));
+		});
+		req.end(data);
+	});
+}
+
+// ListenBrainz sometimes leaves a request on read, then answers the next one at once.
+// So a silent one is retried straight away, but an error or "too many requests" gets some room first.
+async function ask(path: string, body?: unknown) {
+	const start = Date.now();
+	for (let left = 3; ; left--) {
+		let pause = 0;
+		try {
+			const { status, wait, text } = await send(path, body);
+			if (status === 204) return null; // nothing worked out for this period yet
+			if (status >= 200 && status < 300) {
+				const answer = JSON.parse(text);
+				return answer.payload ?? answer;
+			}
+			if (status === 429) {
+				pause = Math.min(wait, 10) * 1000;
+				left = Math.min(left, 1); // once more, after the wait
+			} else if (status < 500) left = 0; // asking again won't help
+			else pause = 1000;
+			throw new Error(`ListenBrainz ${status}`);
+		} catch (e) {
+			if (left <= 0 || Date.now() - start > CONNECT) throw e;
+			await sleep(pause);
+		}
+	}
+}
+
+/** An answer if it comes in time, or 'slow'. It carries on in the background, ready for the next time it's needed. */
+const within = <T>(ms: number, answer: Promise<T>) => Promise.race([answer, sleep(ms).then(() => 'slow' as const)]);
+
+const user = encodeURIComponent(listenbrainz);
+const link = (kind: string, id?: string | null) => (id ? `https://listenbrainz.org/${kind}/${id}/` : undefined);
+const find = (a: Art | null | undefined, size: 250 | 500) =>
+	a?.caa_id && a.caa_release_mbid ? cover(a.caa_release_mbid, a.caa_id, size) : null;
+
+const plain = (text = '') => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+// Apple Music ends these with "- Single" or "- EP".
+const bare = (album = '') => album.replace(/ - (Single|EP)$/, '');
+
+const byArtist = new Map<string, string[]>(); // genres of artists seen so far, for their songs that aren't matched
+
+type Known = { genres: string[]; year: number; artist: string; artistGenres: string[] };
+
+/**
+ * Genres and years from ListenBrainz, by MusicBrainz ID. Each is stored, so only new ones are asked about, all at once.
+ * They're extras, so without them the rest still shows.
+ */
+async function details(kind: 'recording' | 'release_group', ids: (string | null | undefined)[]): Promise<Record<string, Known>> {
+	const wanted = [...new Set(ids.filter((id) => !!id) as string[])].sort();
+	const key = (id: string) => `${kind}\n${id}`;
+	const saved = read<Known>(wanted.map(key));
+	const known: Record<string, Known> = {};
+	for (const id of wanted) {
+		const old = saved.get(key(id))?.value;
+		if (old) known[id] = old;
+	}
+	// Tags get added over time, so something without a genre is tried again sooner.
+	const missing = wanted.filter((id) => !fresh(saved.get(key(id)), !!known[id]?.genres.length));
+	if (missing.length) {
+		const asked = await keep(`${kind}\n${missing}`, 86400, async () => {
+			const inc = 'artist tag release';
+			const found: Record<string, Meta> = await (kind === 'recording'
+				? ask('metadata/recording/', { recording_mbids: missing, inc })
+				: ask(`metadata/release_group/?${new URLSearchParams({ release_group_mbids: missing.join(), inc })}`));
+			const answers: Record<string, Known> = {};
+			for (const [id, m] of Object.entries(found ?? {})) {
+				answers[id] = { genres: genres(m), year: year(m), artist: m.artist?.name ?? '', artistGenres: genres({ tag: { artist: m.tag?.artist } }) };
+			}
+			save(missing.map((id) => [key(id), answers[id]]));
+			return answers;
+		}).catch(() => ({}));
+		Object.assign(known, asked);
+	}
+	for (const { artist, artistGenres } of Object.values(known)) if (artist && artistGenres.length) byArtist.set(plain(artist), artistGenres);
+	return known;
+}
+
+const genresOf = (known: Known | undefined, ...artists: (string | undefined)[]) =>
+	known?.genres.length ? known.genres : (artists.map((a) => byArtist.get(plain(a))).find((g) => g) ?? []);
+
+/** A song, or a whole album when there's no `name`. `lead` is the album's main artist, if that's someone else. */
+type Wanted = { artist: string; lead?: string; name?: string; album?: string | null };
+
+/**
+ * ListenBrainz has no cover for music it hasn't matched to MusicBrainz, which for small artists can be never.
+ * Apple's public search fills in, for recent songs and the top lists alike. Apple provides the art to promote the music,
+ * so the music links there too.
+ */
+function apple({ artist, lead = artist, name, album }: Wanted) {
+	const key = `apple\n${artist}\n${name ?? ''}\n${album}`;
+	const look = async () => {
+		// Songs on an album can add guests to its artist: "Pola & Bryson & Jelani Blackman". But "Cardboard Box" isn't "Cardboard", whatever the recycling bin says.
+		const led = (who = '') => plain(who) === plain(lead) || (who.toLowerCase().startsWith(lead.toLowerCase()) && /^(,| &| feat)/i.test(who.slice(lead.length)));
+		const onAlbum = (songs: Song[]) => {
+			if (!plain(lead) || !plain(album ?? '')) return null;
+			const theirs = songs.filter((x) => led(x.artistName) || led(x.collectionArtistName));
+			const song = theirs.find((x) => plain(x.collectionName) === plain(album!)) ?? theirs.find((x) => plain(bare(x.collectionName)) === plain(bare(album!)));
+			return song?.artworkUrl100 && song.collectionViewUrl ? { cover: song.artworkUrl100, url: song.collectionViewUrl.split('?')[0], ...about(song) } : null;
+		};
+		// Only ever the same artist: ideally this song on this album, then the song on another.
+		const bySong = (songs: Song[]) => {
+			const theirs = songs.filter((x) => [artist, lead].some((who) => plain(x.artistName) === plain(who)) && plain(x.trackName) === plain(name));
+			const song = theirs.find((x) => plain(x.collectionName) === plain(album ?? '')) ?? theirs[0];
+			return song?.artworkUrl100 && song.trackViewUrl ? { cover: song.artworkUrl100, url: song.trackViewUrl, ...about(song) } : null;
+		};
+		const pick = name ? bySong : onAlbum;
+		// Albums are looked for through their songs too, because Apple's album search misses some that its song search finds.
+		const term = `${artist} ${name ?? bare(album ?? '')}`;
+		const first = pick(await search(term));
+		if (first) return first;
+		// Songs by several artists often can't be found by name, but their album can, under its main artist.
+		if (name && album && plain(lead)) {
+			const other = onAlbum(await search(`${lead} ${bare(album)}`));
+			if (other) return other;
+		}
+		// Small artists can be missing from the search altogether, so look through the songs of everyone with that name.
+		const named = (plain(lead) ? await search(lead, 'musicArtist') : []).filter((x) => x.artistId && plain(x.artistName) === plain(lead)).slice(0, 10);
+		const found = named.length ? pick(await itunes('lookup', { id: named.map((x) => x.artistId).join(), entity: 'song', limit: '200', sort: 'recent' })) : null;
+		return found ?? pick(await search(term, 'song', 'GB'));
+	};
+	return keep(key, 86400, () => stored(key, look)).catch(() => null);
+}
+
+const about = (x: Song) => ({ genres: x.primaryGenreName ? [fromApple(x.primaryGenreName)] : [], year: Number(x.releaseDate?.slice(0, 4)) || 0 });
+
+// Apple's search only lists small pictures, but the same address has bigger ones.
+const larger = (src = '') => src.replace('100x100', '600x600');
+
+const NONE: Stored = { src: '', waiting: false };
+
+/** Apple's cover, stored here like the others. A new one usually arrives within a second, so it's given that long. */
+async function art(src: string | undefined, size: 250 | 500): Promise<Stored> {
+	if (!src) return NONE;
+	const url = size === 500 ? larger(src) : src;
+	for (let left = 5; left && appleCover(url).waiting; left--) await sleep(200);
+	return appleCover(url);
+}
+
+/** The animated cover of an album on Apple Music, if it has one. It's an extra, so nothing waits long for it. */
+async function moving(url: string | undefined, ms: number): Promise<Stored> {
+	if (!url) return NONE;
+	const id = url.split('?')[0];
+	const look = () => animated(id).catch((e) => {
+		console.warn('[music] animated cover:', e.message);
+		throw e;
+	});
+	const found = await within(ms, keep(`animated\n${id}`, 86400, look).catch(() => null));
+	return found === 'slow' ? { src: '', waiting: true } : found ? appleCover(found, 'mp4') : NONE;
+}
+
+// The owner's Apple Music is the US one, so that's where their songs are most likely to be.
+const search = (term: string, entity = 'song', country = 'US') =>
+	itunes('search', { term, media: 'music', entity, country, limit: entity === 'song' ? '25' : '50' });
+
+// Apple only allows about 20 of these a minute. A top song and its album often need the same one, so it's shared.
+function itunes(path: 'search' | 'lookup', params: Record<string, string>): Promise<Song[]> {
+	const url = `https://itunes.apple.com/${path}?${new URLSearchParams({ country: 'US', ...params })}`;
+	return keep(url, 60, async () => {
+		const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+		if (!res.ok) throw new Error(`Apple ${res.status}`);
+		return (await res.json()).results;
+	});
+}
+
+const STALE = 10 * 60_000;
+const SHOWN = 7; // the song playing now, then six more
+
+const same = (a: RawTrack, b: RawTrack) =>
+	a.track_metadata.track_name === b.track_metadata.track_name && a.track_metadata.artist_name === b.track_metadata.artist_name;
+
+function albumName(album = '', song: string) {
+	const name = bare(album);
+	return plain(name) === plain(song) ? '' : name;
+}
+
+let heard = 0; // when something was last playing
+
+// What's playing is checked often. When it stops, that can just be the gap before the next song, so for a minute it's
+// checked more. After that it's checked less, but still often enough to keep the connection open.
+const pace = (playing: boolean) => (playing ? 7 : Date.now() - heard < 60_000 ? 3 : 11);
+
+// The time is kept because an outage can make this an old answer.
+const playingNow = () =>
+	keep('playing', ({ track }) => pace(!!track), async () => {
+		const track: RawTrack | undefined = (await ask(`user/${user}/playing-now`))?.listens?.[0];
+		if (track) heard = Date.now();
+		return { got: Date.now(), track };
+	}).catch(() => null);
+
+let down = false; // whether the last try at the history failed
+
+/** The songs before this one. If they're slow to refresh, the last ones do for now, so they never hold up a new song. */
+async function history(): Promise<RawTrack[]> {
+	const next = keepSaved('history', 60, async (): Promise<RawTrack[]> => {
+		try {
+			const answer = await ask(`user/${user}/listens?count=25`);
+			down = false;
+			return answer?.listens ?? [];
+		} catch (e) {
+			down = true;
+			throw e;
+		}
+	});
+	const old = kept.get('history')?.good?.v as RawTrack[] | undefined;
+	if (!old) return next;
+	const got = await within(300, next);
+	return got === 'slow' ? old : got;
+}
+
+/** Keeps an eye on what's playing even when nobody's on the site, so that plays.ts misses nothing. Returns a way to stop. */
+export function watch() {
+	if (!listenbrainz) return () => {};
+	const timer = setInterval(async () => {
+		const now = await playingNow();
+		if (now) seen(now.got, now.track);
+	}, 4000);
+	return () => { clearInterval(timer); line.destroy(); };
+}
+
+let last: string | undefined; // what was playing when the history was last fetched
+
+/** The song playing now and the ones before it. A song is only logged around when the next one starts, so that's when to look. */
+async function latest() {
+	const now = await playingNow();
+	// If this is from before an outage, whatever was playing then has long finished.
+	const playing = now && Date.now() - now.got < STALE ? now.track : undefined;
+	const id = playing ? `${playing.track_metadata.artist_name}\n${playing.track_metadata.track_name}` : '';
+	if (now && id !== last) {
+		const old = kept.get('history');
+		if (last !== undefined && old && old.until !== Infinity) old.until = 0;
+		last = id;
+	}
+	let logged: RawTrack[] = [];
+	let failure: unknown;
+	try {
+		logged = await history();
+	} catch (e) {
+		failure = e;
+	}
+	const played = merge(logged);
+	if (failure && !played.length) throw failure;
+	const source: Source = down ? 'down' : behind(logged) ? 'behind' : 'synced';
+	return { playing, played, source };
+}
+
+export async function recent(): Promise<Recent> {
+	const { playing, played, source } = await latest();
+	// A song is often logged while it's still playing. Show it once, with the logged copy's cover and link.
+	const shown =
+		playing && played[0] && same(playing, played[0])
+			? [{ ...played[0], listened_at: 0 }, ...played.slice(1, SHOWN)]
+			: [...(playing ? [playing] : []), ...played].slice(0, SHOWN);
+	let waiting = false;
+	const found = await within(1000, details('recording', shown.map((t) => t.track_metadata.mbid_mapping?.recording_mbid)));
+	if (found === 'slow') waiting = true;
+	const metas = found === 'slow' ? {} : found;
+	const tracks = await Promise.all(
+		shown.map(async (t): Promise<Track> => {
+			const m = t.track_metadata;
+			const small = find(m.mbid_mapping, 250);
+			// The song playing now is shown large. Its small cover is fetched too, ready for when it moves down the list.
+			const large = t.listened_at ? null : find(m.mbid_mapping, 500);
+			waiting ||= !!small?.waiting || !!large?.waiting;
+			const own = large?.src || small?.src;
+			const info = m.additional_info;
+			const meta = metas[m.mbid_mapping?.recording_mbid ?? ''];
+			const known = genresOf(meta, m.artist_name, info?.release_artist_name);
+			// A new song shows up straight away. If Apple is slow, its cover follows the next time the page asks.
+			// The song playing now asks even when nothing's missing, in case its cover is animated.
+			const complete = !!own && !!known.length;
+			const asked = complete && t.listened_at ? null : await within(complete ? 300 : 1500, apple({ artist: m.artist_name, lead: info?.release_artist_name || undefined, name: m.track_name, album: m.release_name }));
+			if (asked === 'slow') waiting = true;
+			const other = asked === 'slow' ? null : asked;
+			const theirs = own ? NONE : await art(other?.cover, t.listened_at ? 250 : 500);
+			if (!own && !t.listened_at && other) appleCover(other.cover); // the small one, for later
+			const video = t.listened_at ? NONE : await moving(other?.url, 300);
+			waiting ||= theirs.waiting || video.waiting;
+			return {
+				name: m.track_name, artist: m.artist_name, at: t.listened_at ?? 0,
+				album: albumName(m.release_name, m.track_name),
+				length: Math.round(info?.duration_ms ? info.duration_ms / 1000 : (info?.duration ?? 0)),
+				cover: own || theirs.src, animated: video.src || undefined,
+				url: (own && !video.src ? undefined : other?.url) ?? link('track', m.mbid_mapping?.recording_mbid),
+				genres: known.length ? known : (other?.genres ?? []), year: meta?.year || other?.year || 0
+			};
+		})
+	);
+	return { tracks, source, waiting };
+}
+
+export async function top(range: Range): Promise<Top> {
+	// ListenBrainz only adds these up about once a day, so there's no use nagging it.
+	const [al, so, ar] = await keepSaved(`top\n${range}`, 3 * 3600, () =>
+		// More songs than are shown, to add up the genres.
+		Promise.all([['release-groups', 5], ['recordings', 500], ['artists', 5]].map(([what, count]) => ask(`stats/user/${user}/${what}?range=${range}&count=${count}`)))
+	);
+	const rawAlbums: RawAlbum[] = al?.release_groups ?? [];
+	const played: RawSong[] = so?.recordings ?? [];
+	let waiting = false;
+	const found = await within(4000, Promise.all([
+		details('release_group', rawAlbums.map((a) => a.release_group_mbid)),
+		details('recording', played.map((s) => s.recording_mbid))
+	]));
+	if (found === 'slow') waiting = true;
+	const [albumMetas, songMetas] = found === 'slow' ? [{}, {}] : found;
+
+	// The stored cover and MusicBrainz's genres, with Apple's for whichever is missing.
+	// The lists don't wait long for Apple: the page asks again shortly.
+	const extras = async (a: Art, size: 250 | 500, meta: Known | undefined, wanted: Wanted) => {
+		const own = find(a, size);
+		waiting ||= !!own?.waiting;
+		const known = genresOf(meta, wanted.artist);
+		const mine = { cover: own?.src ?? '', genres: known, year: meta?.year ?? 0 };
+		// Albums always ask, in case their cover is animated.
+		if (own?.waiting || (own?.src && known.length && wanted.name)) return mine;
+		const other = await within(2000, apple(wanted));
+		if (other === 'slow') waiting = true;
+		if (other === 'slow' || !other) return mine;
+		const [theirs, video] = await Promise.all([mine.cover ? NONE : art(other.cover, size), wanted.name ? NONE : moving(other.url, 2000)]);
+		waiting ||= theirs.waiting || video.waiting;
+		return {
+			genres: known.length ? known : other.genres, year: mine.year || other.year,
+			cover: mine.cover || theirs.src, animated: video.src || undefined,
+			...(mine.cover && !video.src ? {} : { url: other.url })
+		};
+	};
+	const [albums, songs] = await Promise.all([
+		Promise.all(rawAlbums.map(async (a) => ({
+			name: a.release_group_name, artist: a.artist_name, url: link('album', a.release_group_mbid), plays: a.listen_count,
+			...(await extras(a, 500, albumMetas[a.release_group_mbid ?? ''], { artist: a.artist_name, album: a.release_group_name }))
+		}))),
+		Promise.all(played.slice(0, 5).map(async (s) => ({
+			name: s.track_name, artist: s.artist_name, url: link('track', s.recording_mbid), plays: s.listen_count,
+			...(await extras(s, 250, songMetas[s.recording_mbid ?? ''], { artist: s.artist_name, name: s.track_name, album: s.release_name }))
+		})))
+	]);
+	// Each play counts once, towards the song's best fit. Songs with no known genre are left out.
+	const totals = new Map<string, number>();
+	played.forEach((s, i) => {
+		const [name] = songs[i]?.genres ?? genresOf(songMetas[s.recording_mbid ?? ''], s.artist_name);
+		if (name) totals.set(name, (totals.get(name) ?? 0) + s.listen_count);
+	});
+	const topGenres = [...totals].map(([name, plays]) => ({ name, plays })).sort((a, b) => b.plays - a.plays).slice(0, 5);
+	const artists = ((ar?.artists ?? []) as RawArtist[]).map((a) => ({ name: a.artist_name, url: link('artist', a.artist_mbid), plays: a.listen_count }));
+	return { albums, songs, artists, genres: topGenres, waiting };
+}

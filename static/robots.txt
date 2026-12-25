@@ -1,0 +1,3 @@
+# Come in, robots. Mind the oil leak.
+User-agent: *
+Disallow:

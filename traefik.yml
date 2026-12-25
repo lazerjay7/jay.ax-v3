@@ -1,0 +1,47 @@
+# For the folder Traefik watches, where it's picked up straight away. Deploying doesn't copy it there: see the README.
+http:
+  routers:
+    jayax:
+      rule: "Host(`jay.ax`)"
+      entryPoints: [websecure]
+      middlewares: [jayax-headers, jayax-compress]
+      service: jayax
+      tls:
+        certResolver: letsencrypt
+    jayax-auth:
+      rule: "Host(`jay.ax`) && PathPrefix(`/auth/`)"
+      entryPoints: [websecure]
+      middlewares: [jayax-headers, jayax-auth-limit]
+      service: jayax
+      tls:
+        certResolver: letsencrypt
+    jayax-to-https:
+      rule: "Host(`jay.ax`)"
+      entryPoints: [web]
+      middlewares: [jayax-to-https]
+      service: noop@internal
+  middlewares:
+    jayax-to-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+    jayax-compress:
+      compress: {}
+    # No script policy here: it would block the small theme script in app.html.
+    jayax-headers:
+      headers:
+        stsSeconds: 31536000
+        contentTypeNosniff: true
+        referrerPolicy: strict-origin-when-cross-origin
+        customFrameOptionsValue: DENY
+    # Each login makes the server call Discord, so one address can't do it endlessly.
+    jayax-auth-limit:
+      rateLimit:
+        average: 30
+        period: 1m
+        burst: 30
+  services:
+    jayax:
+      loadBalancer:
+        servers:
+          - url: "http://172.17.0.1:8090"

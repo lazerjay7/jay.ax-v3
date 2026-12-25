@@ -1,0 +1,26 @@
+name: jayax
+
+services:
+  site:
+    build:
+      context: .
+      args:
+        # The homepage is built with the age already in it.
+        BIRTHDAY: ${BIRTHDAY:?add it to .env, such as 2000-12-31}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ORIGIN: https://${SITE_HOST:-jay.ax}
+      DATA_DIR: /app/data
+    # Docker's own address on the server: Traefik can reach it, the internet can't.
+    ports: ['${LISTEN:-172.17.0.1:8090}:3000']
+    volumes:
+      - guestbook:/app/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 512m
+
+volumes:
+  guestbook:

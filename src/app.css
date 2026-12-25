@@ -1,0 +1,60 @@
+@import '@fontsource-variable/space-grotesk';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+	color-scheme: light dark;
+	--brand: #c20605; /* fills, always with white text */
+	--accent: light-dark(#c20605, #ff6b61); /* red for text: lighter in the dark so it stays readable */
+	--bg: light-dark(#f7f5f5, #141112);
+	--raised: light-dark(#ebe6e6, #221c1e);
+	--line: light-dark(#d5cccd, #3d3235);
+	--field: light-dark(#8a7d80, #75676b); /* edges of things to type in: easier to see than --line */
+	--ink: light-dark(#1b1416, #f6f0f0);
+	--soft: light-dark(#5c5053, #b3a7a9);
+	--display: 'Space Grotesk Variable', system-ui, sans-serif;
+	--body: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace;
+	--ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+*, ::before, ::after { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; overflow-x: clip; }
+body {
+	background: var(--bg); color: var(--soft); overflow-x: clip;
+	font: 1rem/1.7 var(--body); letter-spacing: -0.02em; -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { color: var(--ink); line-height: 1; }
+a { color: inherit; }
+::selection { background: var(--brand); color: #fff; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+	html { scroll-behavior: auto; }
+	*, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
+}
+
+@media print { :root { color-scheme: light !important; } }
+
+/* shared pieces */
+main:focus { outline: none; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: fixed; z-index: 20; top: 1rem; left: 1rem; padding: 0.8rem 1.5rem; border-radius: 14px; background: var(--brand); color: #fff; translate: 0 -10rem; }
+.skip:focus { translate: 0 0; }
+h2 { font-size: clamp(2.25rem, 5vw, 3rem); font-weight: 700; letter-spacing: -0.07em; margin-bottom: 1.75rem; }
+.button, .todo { display: inline-block; padding: 0.8rem 1.5rem; border-radius: 14px; font: inherit; font-weight: 500; line-height: 1.4; text-decoration: none; }
+.button { border: 0; cursor: pointer; background: var(--brand); color: #fff; transition: scale 0.2s var(--ease), background-color 0.2s; }
+.button:hover { background: #a30504; }
+.button:active { scale: 0.95; }
+.button.quiet { background: var(--raised); color: var(--ink); }
+.button.quiet:hover { background: var(--line); }
+.todo { padding: calc(0.8rem - 2px) calc(1.5rem - 2px); border: 2px dashed var(--accent); color: var(--accent); }
+
+dialog { margin: auto; padding: 0; border: 0; background: none; color: inherit; max-width: none; max-height: 100dvh; overflow: auto; overscroll-behavior: contain; }
+dialog::backdrop { background: rgb(12 8 9 / 0.8); backdrop-filter: blur(10px); animation: appear 0.3s; }
+dialog[open] { animation: rise 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes rise { from { opacity: 0; translate: 0 50px; } }
+@keyframes appear { from { opacity: 0; } }
+
+/* Outline of the slashes by the name. Registered so that it can fade between colours. Matches --brand. */
+@property --edge { syntax: '<color>'; inherits: true; initial-value: #c20605; }
