@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Cookies } from '@sveltejs/kit';
+import { error, redirect, type Cookies } from '@sveltejs/kit';
 import { DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET } from '$app/env/private';
+import { BETA } from '$app/env/public';
 import { discord } from '#lib/content.ts';
 
 export type User = { id: string; name: string };
@@ -17,23 +18,41 @@ export function warn() {
 
 export const isOwner = (user: User | null) => user?.id === discord.id;
 
-const mac = (body: string) => createHmac('sha256', SESSION_SECRET).update(body).digest();
+const mac = (body: string, key: string | Buffer) => createHmac('sha256', key).update(body).digest();
 
-export function setUser(cookies: Cookies, user: User) {
-	const body = Buffer.from(JSON.stringify({ ...user, until: Date.now() + DAYS * 864e5 })).toString('base64url');
-	cookies.set(NAME, `${body}.${mac(body).toString('base64url')}`, {
+/** Signs something so that it can be handed to a browser and trusted when it comes back. */
+export function seal(data: object, ms: number, key: string | Buffer) {
+	const body = Buffer.from(JSON.stringify({ ...data, until: Date.now() + ms })).toString('base64url');
+	return `${body}.${mac(body, key).toString('base64url')}`;
+}
+
+/** What was sealed, or null if it has run out or been tampered with. */
+export function unseal(text: string, key: string | Buffer) {
+	const [body, sig] = text.split('.');
+	if (!enabled || !body || !sig) return null;
+	const given = Buffer.from(sig, 'base64url');
+	const wanted = mac(body, key);
+	if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
+	const data = JSON.parse(Buffer.from(body, 'base64url').toString());
+	return data.until > Date.now() ? data : null;
+}
+
+export function setUser(cookies: Cookies, { id, name }: User) {
+	cookies.set(NAME, seal({ id, name }, DAYS * 864e5, SESSION_SECRET), {
 		path: '/', httpOnly: true, sameSite: 'lax', maxAge: DAYS * 86400
 	});
 }
 
 export function getUser(cookies: Cookies): User | null {
-	const [body, sig] = (cookies.get(NAME) ?? '').split('.');
-	if (!enabled || !body || !sig) return null;
-	const given = Buffer.from(sig, 'base64url');
-	const wanted = mac(body);
-	if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
-	const { id, name, until } = JSON.parse(Buffer.from(body, 'base64url').toString());
-	return until > Date.now() ? { id, name } : null;
+	const user = unseal(cookies.get(NAME) ?? '', SESSION_SECRET);
+	return user && { id: user.id, name: user.name };
+}
+
+/** For the admin pages. Anyone else gets the same answer as a page that doesn't exist, so nobody can tell it does. */
+export function ownerOnly(cookies: Cookies) {
+	if (isOwner(getUser(cookies))) return;
+	if (BETA && enabled) redirect(302, '/auth/beta'); // the real site might know who this is
+	error(404, 'Not Found');
 }
 
 export const clearUser = (cookies: Cookies) => cookies.delete(NAME, { path: '/' });

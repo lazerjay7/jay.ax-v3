@@ -1,11 +1,10 @@
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { error } from '@sveltejs/kit';
 import { DATA_DIR } from '$app/env/private';
 import * as book from '#lib/server/guestbook.ts';
 import { search } from '#lib/server/lookups.ts';
 import { all } from '#lib/server/plays.ts';
-import { getUser, isOwner } from '#lib/server/session.ts';
+import { ownerOnly } from '#lib/server/session.ts';
 import type { PageServerLoad } from './$types';
 
 export const prerender = false;
@@ -17,9 +16,7 @@ const size = async (name: string) =>
 	(await Promise.all([name, `${name}-wal`].map((n) => stat(join(DATA_DIR, n)).then((s) => s.size, () => 0)))).reduce((a, b) => a + b);
 
 export const load: PageServerLoad = async ({ cookies, url, setHeaders }) => {
-	// The same answer as a page that doesn't exist, so nobody else can tell it does.
-	// Except you, reading this. Hello. It's still a 404.
-	if (!isOwner(getUser(cookies))) error(404, 'Not Found');
+	ownerOnly(cookies); // you, reading this: hello. It's still a 404
 	setHeaders({ 'cache-control': 'private, no-store' });
 
 	const text = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
