@@ -1,5 +1,6 @@
 // Shown when the version at the bottom of the site is clicked.
 export const changelog: { version: string; date: string; changes: string[] }[] = [
+	{ version: '3.3.1', date: '2026-12-29', changes: ['optimized how the guestbook calls the database.', 'api no longer sends all signatures at once'] },
 	{ version: '3.3.0', date: '2026-12-25', changes: ['Animated album covers from Apple Music', 'apple covers are cached now', 'major codebase cleanup'] },
 	{ version: '3.2.11', date: '2026-12-24', changes: ['added privacy policy'] },
 	{ version: '3.2.10', date: '2026-12-24', changes: ['bug fixes'] },

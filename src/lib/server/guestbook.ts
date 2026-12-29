@@ -4,6 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR } from '$app/env/private';
 
 type Row = { id: number; discord_id: string; name: string; message: string; path: string; approved: number; created: string };
+type Shown = Omit<Row, 'created'>;
+
+const SHOWN = 'id, discord_id, name, message, path, approved';
 
 let db: DatabaseSync | undefined;
 
@@ -23,22 +26,36 @@ function open() {
 			path TEXT NOT NULL,
 			approved INTEGER NOT NULL DEFAULT 0,
 			created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`);
+		);
+		CREATE INDEX IF NOT EXISTS signatures_order ON signatures (approved, id DESC)`);
 	return db;
 }
 
-/**
- * The newest 200 approved signatures, with the viewer's own first so the limit can't cut it off.
- * The owner sees up to 1000 of everything, waiting ones first.
- */
-export const list = (viewer: string, owner: boolean) =>
-	(owner
-		? open().prepare('SELECT * FROM signatures ORDER BY approved, id DESC LIMIT 1000').all()
-		: open()
-				.prepare('SELECT * FROM signatures WHERE approved = 1 OR discord_id = ? ORDER BY discord_id = ? DESC, id DESC LIMIT 200')
-				.all(viewer, viewer)) as unknown as Row[];
+/** Where a page of signatures ended, so the next one can carry on from there. */
+export type Cursor = Pick<Row, 'approved' | 'id'>;
 
-/** How many the viewer could see if there were no limit. */
+/**
+ * One page of signatures: the viewer's own first, then the newest approved ones.
+ * The owner sees everything, with waiting ones before approved ones.
+ * `next` is where the following page starts, or null when this is the last.
+ */
+export function page(viewer: string, owner: boolean, limit: number, after?: Cursor) {
+	const own = after ? [] : (open().prepare(`SELECT ${SHOWN} FROM signatures WHERE discord_id = ?`).all(viewer) as unknown as Shown[]);
+	const from = owner ? (after?.approved ?? 0) : 1; // nobody else gets past this to the waiting ones
+	const room = Math.max(1, limit - own.length);
+	// One more than fits, to find out whether there's another page.
+	const rest = open()
+		.prepare(`SELECT ${SHOWN} FROM signatures WHERE approved >= ? AND (approved > ? OR id < ?) AND discord_id <> ? ORDER BY approved, id DESC LIMIT ?`)
+		.all(from, from, after?.id ?? Number.MAX_SAFE_INTEGER, viewer, room + 1) as unknown as Shown[];
+	const rows = rest.slice(0, room);
+	const last = rows.at(-1);
+	return { rows: [...own, ...rows], next: rest.length > room && last ? { approved: last.approved, id: last.id } : null };
+}
+
+/** The newest 1000 of everything, waiting ones first. Only for the admin page. */
+export const everything = () => open().prepare('SELECT * FROM signatures ORDER BY approved, id DESC LIMIT 1000').all() as unknown as Row[];
+
+/** How many the viewer could see across every page. */
 export const count = (viewer: string, owner: boolean) =>
 	(open().prepare('SELECT count(*) AS n FROM signatures WHERE approved = 1 OR discord_id = ? OR ?').get(viewer, owner ? 1 : 0) as { n: number }).n;
 

@@ -8,9 +8,13 @@
 	const KEY = 'guestbook-preview';
 	const DRAFT = 'guestbook-draft';
 	const FULL = 15000; // the most the server accepts for one drawing
+	const MORE = 16; // how many each press of "Show more" adds
 
 	let entries = $state<Entry[]>([]);
 	let total = $state(0);
+	let next = $state<string | null>(null); // where the server's next page starts
+	let first = $state(16); // how many show to begin with: 4 rows, and phones only fit two in a row
+	let shown = $state(16);
 	let me = $state<{ name: string; owner: boolean } | null>(null);
 	let mode = $state<'loading' | 'live' | 'preview' | 'down'>('loading');
 	let problem = $state('');
@@ -18,6 +22,7 @@
 	let expired = $state(false);
 	let busy = $state(false);
 	let signing = $state(false); // the form is open
+	let head = $state<HTMLElement>()!;
 	let acts = $state<HTMLElement>()!;
 	let dialog = $state<HTMLDialogElement>()!;
 	let pad = $state<SVGSVGElement>()!;
@@ -29,22 +34,29 @@
 	let outside = false; // the press began on the backdrop, not inside the form
 
 	const mine = $derived(entries.find((e) => e.mine));
-	const blanks = $derived(Math.max(0, 8 - entries.length) || (4 - (entries.length % 4)) % 4);
+	const visible = $derived(entries.slice(0, shown));
+	const rest = $derived(!!next || entries.length > shown); // there are more to show
+	const blanks = $derived(Math.max(0, 8 - visible.length) || (4 - (visible.length % 4)) % 4);
 	const full = $derived(strokes.reduce((n, s) => n + s.length, 0) > FULL - 40);
 
-	/** False when the guestbook couldn't be reached. */
+	async function get(limit: number, after?: string) {
+		const query = new URLSearchParams({ limit: `${limit}`, ...(after && { after }) });
+		const res = await fetch(`/api/guestbook?${query}`, { signal: AbortSignal.timeout(15000) });
+		if (!res.ok) throw new Error(`${res.status}`);
+		return res.json();
+	}
+
+	/** Starts again from the newest, keeping as many as are on screen. False when the guestbook couldn't be reached. */
 	async function load() {
 		let data;
 		try {
-			const res = await fetch('/api/guestbook', { signal: AbortSignal.timeout(15000) });
-			if (!res.ok) throw new Error(`${res.status}`);
-			data = await res.json();
+			data = await get(shown);
 		} catch {
 			if (mode !== 'live') mode = 'down'; // a blip while live: keep what's on screen
 			return false;
 		}
 		if (data.enabled) {
-			({ entries, total, me } = data);
+			({ entries, total, next, me } = data);
 			mode = 'live';
 			return true;
 		}
@@ -55,16 +67,46 @@
 		} catch {}
 		return true;
 	}
-	onMount(() => void load());
+	onMount(() => {
+		if (matchMedia('(max-width: 48rem)').matches) first = shown = 8;
+		// Nothing is fetched until the guestbook is nearly on screen.
+		const near = new IntersectionObserver(([e]) => {
+			if (!e.isIntersecting) return;
+			near.disconnect();
+			load();
+		}, { rootMargin: '600px' });
+		near.observe(head);
+		return () => near.disconnect();
+	});
 	const retry = () => { mode = 'loading'; load(); };
 
-	// Only the first 8 rows show until asked: 32 signatures, or 16 on phones, where rows hold two. The CSS does the hiding.
-	let all = $state(false);
 	let list = $state<HTMLUListElement>()!;
-	async function toggle() {
-		all = !all;
+	async function more() {
+		if (busy) return; // not a disabled button, which would lose keyboard focus
+		problem = said = '';
+		const want = shown + MORE;
+		if (next && entries.length < want) {
+			busy = true;
+			try {
+				const data = await get(want - entries.length, next);
+				// One approved since the last page can turn up twice.
+				const have = new Set(entries.map((e) => e.id));
+				entries.push(...data.entries.filter((e: Entry) => !have.has(e.id)));
+				({ total, next } = data);
+			} catch {
+				problem = "Couldn't load more signatures. Try again.";
+				return;
+			} finally {
+				busy = false;
+			}
+		}
+		shown = want;
+		said = `Showing ${visible.length} of ${total} signatures.`;
+	}
+	async function fewer() {
+		shown = first;
 		await tick();
-		if (!all) list.scrollIntoView({ block: 'end' }); // or closing it would leave you far down the page
+		list.scrollIntoView({ block: 'end' }); // or closing it would leave you far down the page
 	}
 
 	// Returns true when the server accepted it; otherwise says why.
@@ -165,7 +207,7 @@
 	};
 </script>
 
-<div class="head">
+<div class="head" bind:this={head}>
 	<div><h2>guestbook</h2><p>Sign my site. <a href="/privacy">What I store</a></p></div>
 	<div class="acts" bind:this={acts}>
 		{#if me}<button class="button quiet" onclick={logout}>Log out</button>{/if}
@@ -179,9 +221,9 @@
 <p class="unseen" role="status">{said}</p>
 {#if mode === 'down'}<p class="problem" role="alert">The guestbook isn't answering right now. <button class="link" onclick={retry}>Try again</button></p>{/if}
 {#if problem && !signing}<p class="problem" role="alert">{problem}</p>{/if}
-<ul id="signatures" bind:this={list} class={{ all }}>
-	{#each entries as e (e.id)}
-		<li class="signed">
+<ul id="signatures" bind:this={list}>
+	{#each visible as e, i (e.id)}
+		<li class={['signed', i >= first && 'extra']}>
 			{#if e.path}<svg viewBox="0 0 300 120" role="img" aria-label="{e.name}'s signature" style:rotate="{(e.id % 7) - 3}deg"><path d={e.path} /></svg>
 			{:else}<span class="typed">{e.name}</span>{/if}
 			<p><strong>{e.name}</strong>{e.message}</p>
@@ -196,9 +238,9 @@
 	{/each}
 	{#each { length: blanks }}<li class="line" aria-hidden="true">×</li>{/each}
 </ul>
-{#if entries.length > 16}
-	<button class={['button', 'quiet', 'more', entries.length <= 32 && 'phone']} aria-expanded={all} aria-controls="signatures" onclick={toggle}>
-		{all ? 'Show fewer' : total > entries.length ? `See the newest ${entries.length}` : `See all ${entries.length}`}
+{#if next || entries.length > first}
+	<button class="button quiet more" aria-disabled={busy} aria-controls="signatures" onclick={rest ? more : fewer}>
+		{rest ? `Show more (${visible.length} of ${total})` : 'Show fewer'}
 	</button>
 {/if}
 {#if mode === 'preview'}<p class="note">Preview: a signature only shows in your own browser until the guestbook is connected.</p>{/if}
@@ -237,8 +279,7 @@
 	h2 { margin-bottom: 0.75rem; }
 	ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem 2rem; margin-bottom: 2rem; }
 	li { min-height: 7.5rem; }
-	ul:not(.all) > :nth-child(n + 33) { display: none; }
-	.all > :nth-child(n + 33) { animation: appear 0.4s var(--ease) both; }
+	.extra { animation: appear 0.4s var(--ease) both; }
 	@keyframes appear { from { opacity: 0; translate: 0 1rem; } }
 	.more { display: block; margin: 0 auto 2rem; }
 	.line { display: flex; align-items: end; border-bottom: 1.5px solid var(--line); color: var(--line); font-size: 1.25rem; }
@@ -269,9 +310,6 @@
 	/* Safari selects nearby text while you draw unless told not to */
 	.pad, .row { -webkit-user-select: none; user-select: none; }
 	.pad line { stroke: var(--line); stroke-width: 1.5; }
-	@media (max-width: 48rem) { ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.25rem; } li { min-height: 5.5rem; }
-		ul:not(.all) > :nth-child(n + 17) { display: none; }
-		.all > :nth-child(n + 17) { animation: appear 0.4s var(--ease) both; } }
-	@media (min-width: 48.01rem) { .phone { display: none; } }
-	@media (prefers-reduced-motion: reduce) { .all > * { animation: none !important; } }
+	@media (max-width: 48rem) { ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.25rem; } li { min-height: 5.5rem; } }
+	@media (prefers-reduced-motion: reduce) { .extra { animation: none; } }
 </style>

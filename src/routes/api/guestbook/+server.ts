@@ -6,19 +6,27 @@ import type { RequestHandler } from './$types';
 export const prerender = false;
 
 const none = () => new Response(null, { status: 204 });
+const MOST = 100; // signatures in one answer
 const GONE = 'That signature has already gone or changed.';
 
-export const GET: RequestHandler = ({ cookies, setHeaders }) => {
+export const GET: RequestHandler = ({ cookies, url, setHeaders }) => {
 	setHeaders({ 'cache-control': 'no-store' });
 	if (!enabled) return json({ enabled });
 	const user = getUser(cookies);
 	const owner = isOwner(user);
+	const limit = Number(url.searchParams.get('limit') ?? 16);
+	if (!Number.isInteger(limit) || limit < 1) error(400, 'Bad limit');
+	const after = url.searchParams.get('after'); // the last answer's `next`
+	const [, approved, id] = after?.match(/^([01])\.(\d{1,15})$/) ?? [];
+	if (after !== null && !id) error(400, 'Bad page');
+	const { rows, next } = book.page(user?.id ?? '', owner, Math.min(limit, MOST), id ? { approved: +approved, id: +id } : undefined);
 	return json({
 		enabled,
 		me: user && { name: user.name, owner },
 		total: book.count(user?.id ?? '', owner),
+		next: next && `${next.approved}.${next.id}`,
 		// Discord ids stay on the server.
-		entries: book.list(user?.id ?? '', owner).map((r) => ({
+		entries: rows.map((r) => ({
 			id: r.id, name: r.name, message: r.message, path: r.path, waiting: !r.approved, mine: r.discord_id === user?.id
 		}))
 	});

@@ -6,7 +6,7 @@ The code behind [jay.ax](https://jay.ax), my personal site. It has my homelab, m
 
 This is version 3. The look is (heavily) inspired by [affa.nz](https://affa.nz), and is based on the original codebase of v2, it's technically improved, but it still sucks. (how many api calls a minute??)
 
-This site has been created with the help of Claude (thanks claude). I use it as a tool to speed up my process, but I do not rely on it. Claude was not involved with the original design process of the site and it has not been used to create any art or images.
+This site has been created with the help of Claude (thanks claude). I use it as a tool to speed up my process, but I do not rely on it. Claude was not involved with the original design process of the site and it has not been used to create (or modify) any art or images.
 ## What's in it
 
 - **[Homelab](https://jay.ax/homelab):** a rack of my servers. Click one to slide it out with its lid off, then point at the parts to see what they are. This is still a work in progress.
@@ -25,7 +25,7 @@ Pages are turned into plain HTML when the site is built. A small Node server han
 ### Guestbook
 
 Signatures are stored as SVG path text in SQLite, so they're tiny, sharp at any size and match the theme. I've designed it to rely on Discord Login to prevent duplicate signatures and spam. Logins are a signed cookie that lasts 30 days.
-Currently, the whole guestbook is sent to the browser when the site is loaded, it's not exactly efficient, but the guestbook isn't big enough for it to be a problem (yet). 
+Nothing is sent to the browser until you scroll near the guestbook, and then only the newest 16 signatures (8 on phones). "Show more" asks the server for the next 16.
 
 ### Discord status
 

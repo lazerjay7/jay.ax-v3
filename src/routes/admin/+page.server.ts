@@ -27,7 +27,7 @@ export const load: PageServerLoad = async ({ cookies, url, setHeaders }) => {
 	const covers = await readdir(join(DATA_DIR, 'covers')).catch(() => []);
 	return {
 		text, total,
-		signatures: book.list('', true).map((s) => ({ ...s })),
+		signatures: book.everything().map((s) => ({ ...s })),
 		plays: all().map(({ listened_at, track_metadata: m }) => ({ at: listened_at, name: m.track_name, artist: m.artist_name, album: m.release_name ?? '' })),
 		lookups: rows.map(({ key, value, at }) => {
 			const [kind, ...rest] = key.split('\n');
