@@ -1,5 +1,5 @@
 // The site's own copy of every listen, and the top lists added up from it. ListenBrainz makes lists too, but they can be days
-// old or missing. Kept in music.db, in a table of its own.
+// old or missing. Kept in music.db, in a table of its own. Nothing is ever deleted: a year of them is only a few megabytes.
 import type { Range } from '#lib/music.ts';
 import { attempt, open } from './lookups.ts';
 import type { RawAlbum, RawArtist, RawSong, RawTrack } from './music.ts';
@@ -11,14 +11,12 @@ type Count<T> = T & { listen_count: number };
 const DAY = 86400;
 // Counted back from now rather than from Monday or the 1st, so a new week never starts out empty.
 const DAYS: Record<Range, number> = { this_week: 7, this_month: 30, this_year: 365 };
-const FORGET = 400 * DAY;
 
 let ready = false;
 function table() {
 	const db = open();
 	if (!ready) {
 		db.exec(`CREATE TABLE IF NOT EXISTS listens (at INTEGER, artist TEXT, name TEXT, track TEXT NOT NULL, PRIMARY KEY (at, artist, name)) WITHOUT ROWID`);
-		db.prepare('DELETE FROM listens WHERE at < ?').run(Math.floor(Date.now() / 1000) - FORGET);
 		ready = true;
 	}
 	return db;

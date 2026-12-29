@@ -79,6 +79,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const line = new Agent({ keepAlive: true, maxSockets: 1, autoSelectFamilyAttemptTimeout: 2000 });
 const CONNECT = 12_000;
 const ANSWER = 3000;
+const open = new WeakSet<object>(); // connections that are ready to use
 
 function send(path: string, body?: unknown) {
 	return new Promise<{ status: number; wait: number; text: string }>((done, fail) => {
@@ -94,9 +95,13 @@ function send(path: string, body?: unknown) {
 		};
 		// Waiting for a turn doesn't count, and connecting gets longer than answering does.
 		req.on('socket', (socket) => {
-			if (req.reusedSocket) return limit(ANSWER);
+			// `req.reusedSocket` isn't set on a request that waited for its turn, only on one that found the connection free.
+			if (open.has(socket)) return limit(ANSWER);
 			limit(CONNECT);
-			socket.once('secureConnect', () => limit(ANSWER));
+			socket.once('secureConnect', () => {
+				open.add(socket);
+				limit(ANSWER);
+			});
 		});
 		req.on('close', () => clearTimeout(timer));
 		req.on('error', fail);
@@ -320,9 +325,12 @@ let down = false; // whether the last try at the history failed
 const history = () =>
 	prompt('history', keepSaved('history', 60, async (): Promise<RawTrack[]> => {
 		try {
-			const answer = await ask(`user/${user}/listens?count=25`);
+			const listens: Listen[] = (await ask(`user/${user}/listens?count=25`))?.listens ?? [];
 			down = false;
-			return answer?.listens ?? [];
+			// Some of these never showed as playing, so this is the first the site hears of them. Only once it has all the older
+			// ones, though: `sync` starts from the newest it finds.
+			if (kept.get('listens')?.good) add(listens);
+			return listens;
 		} catch (e) {
 			down = true;
 			throw e;
@@ -330,15 +338,18 @@ const history = () =>
 	}));
 
 const PAGE = 200; // more than this can take too long to arrive
-const PAGES = 10;
+const PAGES = 200;
+let dug = 0; // when it last went back a whole month
 
 /**
- * Brings the site's own copy of the listens up to date. The first time, it goes back through the last 2,000. After that it
- * only needs the last few days: they can be logged late, or changed.
+ * Brings the site's own copy of the listens up to date. The first time, it goes back through all of them, up to 40,000.
+ * After that it only needs the last few days, because they can be logged late or changed. Once a day it's the last month, for
+ * a phone that's been offline for a while.
  */
 const sync = () =>
 	keep('listens', 1800, async () => {
-		const from = newest() - 3 * 86400;
+		const deep = Date.now() - dug > 86400_000;
+		const from = newest() - (deep ? 30 : 3) * 86400;
 		const got: Listen[] = [];
 		for (let page = 0; page < PAGES; page++) {
 			const before = got.at(-1)?.listened_at;
@@ -347,6 +358,7 @@ const sync = () =>
 			if (listens.length < PAGE || listens.at(-1)!.listened_at < from) break;
 		}
 		add(got); // all at once, because stopping halfway would leave a gap that never gets filled
+		if (deep) dug = Date.now();
 	});
 
 /**
