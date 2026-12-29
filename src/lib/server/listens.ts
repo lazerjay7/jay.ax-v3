@@ -1,9 +1,9 @@
-// The site's own copy of every listen, and top lists added up from them for when ListenBrainz hasn't made its own.
-// Kept in music.db, in a table of its own.
+// The site's own copy of every listen, and the top lists added up from it. ListenBrainz makes lists too, but they can be days
+// old or missing. Kept in music.db, in a table of its own.
 import type { Range } from '#lib/music.ts';
 import { attempt, open } from './lookups.ts';
 import type { RawAlbum, RawArtist, RawSong, RawTrack } from './music.ts';
-import { all, merge } from './plays.ts';
+import { all, merge, missing } from './plays.ts';
 
 export type Listen = RawTrack & { listened_at: number };
 type Count<T> = T & { listen_count: number };
@@ -24,30 +24,40 @@ function table() {
 	return db;
 }
 
-/** When the newest one here was, in seconds, or 0. */
+/** When the newest one from ListenBrainz was, in seconds, or 0. */
 export function newest() {
 	let at = 0;
-	attempt(() => { at = (table().prepare('SELECT max(at) AS at FROM listens').get() as { at: number | null }).at ?? 0; });
+	attempt(() => { at = (table().prepare("SELECT at FROM listens WHERE json_extract(track, '$.own') IS NULL ORDER BY at DESC LIMIT 1").get() as { at: number } | undefined)?.at ?? 0; });
 	return at;
 }
 
-/** Adds listens from ListenBrainz, or updates them: it can match one to MusicBrainz long after it was played. */
+/**
+ * Adds listens from ListenBrainz, newest first, or updates them: it can match one to MusicBrainz long after it was played.
+ * They're checked against what the site heard for itself, and anything ListenBrainz missed is added too. If it logs one of
+ * those later, its own version takes over.
+ */
 export function add(listens: Listen[]) {
+	if (!listens.length) return;
+	// The two can disagree on when a song started, so ones this close to the end might match something that isn't here.
+	const from = listens.at(-1)!.listened_at + 3600;
 	attempt(() => {
 		const db = table();
 		const put = db.prepare('INSERT OR REPLACE INTO listens (at, artist, name, track) VALUES (?, ?, ?, ?)');
+		const store = ({ listened_at, track_metadata: m }: Listen, own?: true) => {
+			const { release_artist_name, duration_ms, duration } = m.additional_info ?? {};
+			const { recording_mbid, release_group_mbid, caa_id, caa_release_mbid, artists } = m.mbid_mapping ?? {};
+			// Only what's used: the rest is mostly links to other music services.
+			put.run(listened_at, m.artist_name, m.track_name, JSON.stringify({
+				track_name: m.track_name, artist_name: m.artist_name, release_name: m.release_name, own,
+				additional_info: { release_artist_name, duration_ms, duration },
+				mbid_mapping: m.mbid_mapping && { recording_mbid, release_group_mbid, caa_id, caa_release_mbid, artists }
+			}));
+		};
 		db.exec('BEGIN');
 		try {
-			for (const { listened_at, track_metadata: m } of listens) {
-				const { release_artist_name, duration_ms, duration } = m.additional_info ?? {};
-				const { recording_mbid, release_group_mbid, caa_id, caa_release_mbid, artists } = m.mbid_mapping ?? {};
-				// Only what's used: the rest is mostly links to other music services.
-				put.run(listened_at, m.artist_name, m.track_name, JSON.stringify({
-					track_name: m.track_name, artist_name: m.artist_name, release_name: m.release_name,
-					additional_info: { release_artist_name, duration_ms, duration },
-					mbid_mapping: m.mbid_mapping && { recording_mbid, release_group_mbid, caa_id, caa_release_mbid, artists }
-				}));
-			}
+			db.prepare("DELETE FROM listens WHERE at >= ? AND json_extract(track, '$.own')").run(from);
+			for (const p of missing(listens)) if (p.listened_at >= from) store(p, true);
+			for (const l of listens) store(l);
 			db.exec('COMMIT');
 		} catch (e) {
 			db.exec('ROLLBACK');
@@ -56,7 +66,7 @@ export function add(listens: Listen[]) {
 	});
 }
 
-/** Everything played in a period, newest first, with the site's own plays where ListenBrainz is late logging them. */
+/** Everything played in a period, newest first, right up to the last song the site heard. */
 function played(range: Range, now = Date.now()) {
 	const from = Math.floor(now / 1000) - DAYS[range] * DAY;
 	let logged: Listen[] = [];
@@ -87,7 +97,7 @@ function tally<T extends object>() {
 	};
 }
 
-/** The top albums, songs and artists, in the same form as ListenBrainz's own. */
+/** The top albums, songs and artists of a period. More songs than are shown, to add up the genres. */
 export function count(range: Range) {
 	const albums = tally<Omit<RawAlbum, 'listen_count'>>();
 	const songs = tally<Omit<RawSong, 'listen_count'>>();
@@ -106,5 +116,5 @@ export function count(range: Range) {
 			artists.add(a.artist_credit_name, { artist_name: a.artist_credit_name, artist_mbid: a.artist_mbid });
 		}
 	}
-	return [{ release_groups: albums.top(5) }, { recordings: songs.top(500) }, { artists: artists.top(5) }];
+	return { albums: albums.top(5), songs: songs.top(500), artists: artists.top(5) };
 }

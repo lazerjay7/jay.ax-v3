@@ -40,7 +40,7 @@ Apple Music has no simple way to share what I'm playing, so songs go through [Fa
 - **Animated covers:** Apple's search doesn't list these, so the server finds them on the album's Apple Music page. That isn't an official API, so it could stop working any day. The still cover is always underneath.
 - **Links:** songs, albums and artists open in Apple Music, or ListenBrainz if Apple doesn't have them.
 - **Genres and years:** these come from [MusicBrainz](https://musicbrainz.org), failing that, Apple Music is queried. MusicBrainz's answers are kept for good, and refreshed in the background.
-- **Top lists:** the server gets the week, month and year ready ahead of time, so switching between them is instant. ListenBrainz adds these up about once a day and sometimes has none, so the server keeps its own copy of every listen for up to 400 days, and counts the last 7, 30 or 365 days itself until ListenBrainz catches up.
+- **Top lists:** these cover the last 7, 30 and 365 days, and the server adds them up itself, because ListenBrainz's own can be days old or missing. It keeps a copy of every listen for up to 400 days, checks it against what it heard me play, and fills in anything ListenBrainz missed. They're ready ahead of time, so switching between them is instant.
 - **ListenBrainz sucks**: it sucks. i hate it. I use it because LastFM made their API paid and I don't want to pay for it.
 
 ## Run it yourself

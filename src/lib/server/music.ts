@@ -347,14 +347,6 @@ const sync = () =>
 			if (listens.length < PAGE || listens.at(-1)!.listened_at < from) break;
 		}
 		add(got); // all at once, because stopping halfway would leave a gap that never gets filled
-	}).catch((e) => console.warn("[music] couldn't update the listens:", e.message));
-
-/** A period's top lists added up here, for when ListenBrainz has none. */
-const own = (range: Range) =>
-	keep(`own\n${range}`, ({ late }) => (late ? 2 : 60), async () => {
-		// Without it, what's here already still counts. The very first time that's nothing, so the page is told to ask again.
-		const late = (await within(4000, sync())) === 'slow';
-		return { late, lists: count(range) };
 	});
 
 /**
@@ -372,7 +364,7 @@ export function watch() {
 	let stopped = false;
 	const warm = async () => {
 		let waiting = false;
-		await sync(); // even when it isn't needed, so it's all here when it is
+		await sync().catch((e) => console.warn("[music] couldn't update the listens:", e.message));
 		for (const range of ranges) waiting = (await top(range).catch(() => null))?.waiting || waiting;
 		if (!stopped) next = setTimeout(warm, waiting ? 60_000 : 10 * 60_000);
 	};
@@ -450,34 +442,25 @@ export async function recent(): Promise<Recent> {
 	return { tracks, source, waiting };
 }
 
-/** Details of the albums and songs in the top lists. */
-const describe = ([al, so]: any[]) => Promise.all([
-	details('release_group', ((al?.release_groups ?? []) as RawAlbum[]).map((a) => a.release_group_mbid)),
-	details('recording', ((so?.recordings ?? []) as RawSong[]).map((s) => s.recording_mbid))
-]);
-
-// Just after midnight on a Monday, ListenBrainz can still be handing out last week's.
-const current = (list: any) => !!list && list.to_ts * 1000 > Date.now();
+/** A period's top lists, and MusicBrainz's details of what's in them. */
+const listed = (range: Range) =>
+	prompt(`top\n${range}`, keep(`top\n${range}`, ({ waiting }) => (waiting ? 2 : 60), async () => {
+		// If ListenBrainz is slow or down, what's here already still counts. The very first time that's nothing.
+		const synced = await within(4000, sync().catch((e: Error) => e));
+		const lists = count(range);
+		if (synced instanceof Error && !lists.songs.length) throw synced;
+		// The last lists stay up until these are ready to show.
+		const metas = await within(4000, Promise.all([
+			details('release_group', lists.albums.map((a) => a.release_group_mbid)),
+			details('recording', lists.songs.map((s) => s.recording_mbid))
+		]));
+		const none: Record<string, Known> = {};
+		return { ...lists, metas: metas === 'slow' ? [none, none] : metas, waiting: synced === 'slow' || metas === 'slow' };
+	}));
 
 export async function top(range: Range): Promise<Top> {
-	// ListenBrainz only adds these up about once a day, so there's no use nagging it.
-	const key = `top\n${range}`;
-	const theirs = await prompt(key, keepSaved(key, 3 * 3600, async () => {
-		// More songs than are shown, to add up the genres.
-		const lists = await Promise.all([['release-groups', 5], ['recordings', 500], ['artists', 5]].map(([what, count]) => ask(`stats/user/${user}/${what}?range=${range}&count=${count}`)));
-		await within(4000, describe(lists)); // so the last lists stay up until these are ready to show
-		return lists;
-	})).catch((e: unknown) => e);
-	const counted = !Array.isArray(theirs) || !theirs.every(current);
-	const ours = counted ? await own(range) : undefined;
-	const [al, so, ar] = ours?.lists ?? (theirs as any[]);
-	if (!Array.isArray(theirs) && !ours?.late && !so.recordings.length) throw theirs; // no answer, and nothing here either
-	const rawAlbums: RawAlbum[] = al?.release_groups ?? [];
-	const played: RawSong[] = so?.recordings ?? [];
-	let waiting = !!ours?.late;
-	const found = await within(4000, describe([al, so]));
-	if (found === 'slow') waiting = true;
-	const [albumMetas, songMetas] = found === 'slow' ? [{}, {}] : found;
+	const { albums: rawAlbums, songs: played, artists: rawArtists, metas: [albumMetas, songMetas], waiting: unfinished } = await listed(range);
+	let waiting = unfinished;
 
 	// The stored cover and MusicBrainz's genres, with Apple's for whichever is missing.
 	// The lists don't wait long for Apple: the page asks again shortly.
@@ -514,10 +497,10 @@ export async function top(range: Range): Promise<Top> {
 		if (name) totals.set(name, (totals.get(name) ?? 0) + s.listen_count);
 	});
 	const topGenres = [...totals].map(([name, plays]) => ({ name, plays })).sort((a, b) => b.plays - a.plays).slice(0, 5);
-	const artists = await Promise.all(((ar?.artists ?? []) as RawArtist[]).map(async (a) => {
+	const artists = await Promise.all(rawArtists.map(async (a) => {
 		const page = await within(2000, appleArtist(a.artist_name, played));
 		if (page === 'slow') waiting = true;
 		return { name: a.artist_name, url: (page !== 'slow' && page) || link('artist', a.artist_mbid), plays: a.listen_count };
 	}));
-	return { albums, songs, artists, genres: topGenres, counted, waiting };
+	return { albums, songs, artists, genres: topGenres, waiting };
 }

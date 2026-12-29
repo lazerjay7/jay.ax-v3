@@ -1,4 +1,5 @@
 /** What /api/music sends the page. */
+// The last 7, 30 and 365 days.
 export const ranges = ['this_week', 'this_month', 'this_year'] as const;
 export type Range = (typeof ranges)[number];
 
@@ -21,5 +22,4 @@ export type Source = 'synced' | 'behind' | 'down';
 
 /** `waiting` means some covers are still being fetched, so it's worth asking again shortly. */
 export type Recent = { tracks: Track[]; source: Source; waiting: boolean };
-/** `counted` means the site added these up itself, over the last 7, 30 or 365 days, because ListenBrainz has no list for the period. */
-export type Top = { albums: Album[]; songs: Song[]; artists: Artist[]; genres: Genre[]; counted: boolean; waiting: boolean };
+export type Top = { albums: Album[]; songs: Song[]; artists: Artist[]; genres: Genre[]; waiting: boolean };

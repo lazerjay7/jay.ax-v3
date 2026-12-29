@@ -53,7 +53,7 @@ export function seen(at: number, track?: RawTrack) {
 }
 
 /** The site's own plays that ListenBrainz hasn't logged. */
-function missing(logged: RawTrack[]) {
+export function missing(logged: RawTrack[]) {
 	const left = [...logged];
 	return all().filter((p) => {
 		// The two can disagree on when it started, by up to a whole song if the site was restarted during it.
