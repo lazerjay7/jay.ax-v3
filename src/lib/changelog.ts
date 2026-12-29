@@ -1,5 +1,6 @@
 // Shown when the version at the bottom of the site is clicked.
 export const changelog: { version: string; date: string; changes: string[] }[] = [
+	{ version: '3.4.0', date: '2026-12-29', changes: ['New animations sitewide', 'Extra animations around the Music page, especially around now playing'] },
 	{ version: '3.3.2', date: '2026-12-29', changes: ['Fixed up backend cover logic.'] },
 	{ version: '3.3.1', date: '2026-12-29', changes: ['optimized how the guestbook calls the database.', 'api no longer sends all signatures at once'] },
 	{ version: '3.3.0', date: '2026-12-25', changes: ['Animated album covers from Apple Music', 'apple covers are cached now', 'major codebase cleanup'] },
