@@ -7,6 +7,8 @@ services:
       args:
         # The homepage is built with the age already in it.
         BIRTHDAY: ${BIRTHDAY:?add it to .env, such as 2000-12-31}
+        # Set to 1 on the test site only, to label it.
+        BETA: ${BETA:-}
     restart: unless-stopped
     env_file: .env
     environment:

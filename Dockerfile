@@ -4,7 +4,8 @@ COPY package*.json .npmrc ./
 RUN npm ci --ignore-scripts
 COPY . .
 ARG BIRTHDAY
-RUN BIRTHDAY="$BIRTHDAY" npm run build
+ARG BETA
+RUN BIRTHDAY="$BIRTHDAY" BETA="$BETA" npm run build
 
 FROM node:26-alpine
 WORKDIR /app

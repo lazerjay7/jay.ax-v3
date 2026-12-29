@@ -10,5 +10,7 @@ export const variables = defineEnvVars({
 	DISCORD_BOT_TOKEN: { schema: optional },
 	SESSION_SECRET: { schema: optional },
 	BIRTHDAY: { schema: (v: string | undefined) => (/^\d{4}-\d\d-\d\d$/.test(v ?? '') ? v! : '2000-01-01') },
+	// Labels the test site. Fixed when the site is built, so nothing can switch it on afterwards.
+	BETA: { public: true, static: true, schema: (v: string | undefined) => v === '1' },
 	DATA_DIR: { schema: (v: string | undefined) => v || 'data' }
 });
