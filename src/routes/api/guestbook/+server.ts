@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { BETA } from '$app/env/public';
 import * as book from '#lib/server/guestbook.ts';
 import { enabled, getUser, isOwner } from '#lib/server/session.ts';
 import type { RequestHandler } from './$types';
@@ -33,6 +34,7 @@ export const GET: RequestHandler = ({ cookies, url, setHeaders }) => {
 };
 
 export const POST: RequestHandler = async ({ cookies, request }) => {
+	if (BETA) error(403, 'This is the beta site. Sign the guestbook on the main one');
 	const user = getUser(cookies);
 	if (!user) error(401, 'Log in with Discord first');
 	const body = await request.json().catch(() => null);

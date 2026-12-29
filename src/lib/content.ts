@@ -214,6 +214,11 @@ export const pastCars: Car[] = [
 export const listenbrainz: string = 'lazerjay7';
 export const hasMusic = !!listenbrainz;
 
+// This site, and the copy of it where new things get tried first.
+export const home = 'https://jay.ax';
+export const beta = 'https://test.jay.ax';
+export const repo = 'lazerjay7/jay.ax-v3';
+
 export const email = 'jay@lazerjay.dev';
 
 // Leave href empty and the link shows as "still to add".

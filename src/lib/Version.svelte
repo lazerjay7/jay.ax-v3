@@ -1,12 +1,19 @@
 <script lang="ts">
+	import { BETA } from '$app/env/public';
 	import { version } from '../../package.json';
+	import { branch, compare } from './beta.svelte.ts';
 	import { changelog } from './changelog.ts';
+	import { beta, home } from './content.ts';
 
 	let dialog = $state<HTMLDialogElement>()!;
+	const open = () => {
+		dialog.showModal();
+		if (BETA) compare(); // the page may have been open a while
+	};
 	const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 </script>
 
-<button class="version" aria-haspopup="dialog" aria-label="Version {version}, see what's changed" onclick={() => dialog.showModal()}>v{version}</button>
+<button class="version" aria-haspopup="dialog" aria-label="Version {version}, see what's changed" onclick={open}>v{version}</button>
 
 <dialog bind:this={dialog} aria-labelledby="changelog" onclick={(e) => e.target === dialog && dialog.close()}>
 	<div class="box">
@@ -21,6 +28,8 @@
 				</section>
 			{/each}
 		</div>
+		{#if BETA}<p>This is the beta site{branch.words && `, ${branch.words}`}. <a href={home}>Go to the real one</a></p>
+		{:else}<p>Want to see what's coming? <a href={beta}>Have a look at the beta site</a></p>{/if}
 		<button class="button quiet" onclick={() => dialog.close()}>Close</button>
 	</div>
 </dialog>

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { BETA } from '$app/env/public';
+	import { home } from './content.ts';
 
 	// Signatures are SVG path text: tiny, sharp at any size, and they follow the theme.
 	// Until Discord login is set up this runs as a preview, which keeps one signature in the visitor's
@@ -22,6 +24,7 @@
 	let expired = $state(false);
 	let busy = $state(false);
 	let signing = $state(false); // the form is open
+	let shut = $state(false); // the beta site's tooltip was closed with Escape, until the pointer or focus leaves
 	let head = $state<HTMLElement>()!;
 	let acts = $state<HTMLElement>()!;
 	let dialog = $state<HTMLDialogElement>()!;
@@ -207,12 +210,20 @@
 	};
 </script>
 
+<svelte:window onkeydown={(e) => { if (BETA && e.key === 'Escape') shut = true; }} />
+
 <div class="head" bind:this={head}>
 	<div><h2>guestbook</h2><p>Sign my site. <a href="/privacy">What I store</a></p></div>
 	<div class="acts" bind:this={acts}>
 		{#if me}<button class="button quiet" onclick={logout}>Log out</button>{/if}
-		{#if mine}<button class="button quiet" disabled={busy} onclick={() => remove(mine.id)}>Remove mine</button>
-			<button class="button" disabled={busy} onclick={begin}>Sign again</button>
+		{#if mine}<button class="button quiet" disabled={busy} onclick={() => remove(mine.id)}>Remove mine</button>{/if}
+		{#if BETA}
+			<!-- Not really disabled, or a keyboard could never reach the tooltip. -->
+			<span class={['off', { shut }]} role="group" onpointerenter={() => (shut = false)} onpointerleave={() => (shut = false)} onfocusout={() => (shut = false)}>
+				<button class="button" aria-disabled="true" aria-describedby="gb-beta" onclick={() => (shut = false)}>Sign the guestbook</button>
+				<span class="tip" id="gb-beta">This is the beta site. Go and sign it on <a href="{home}/#guestbook">the main one</a></span>
+			</span>
+		{:else if mine}<button class="button" disabled={busy} onclick={begin}>Sign again</button>
 		{:else if mode === 'live' && !me}<a class="button" href="/auth/discord" data-sveltekit-reload>Log in with Discord to sign</a>
 		{:else}<button class="button" disabled={mode === 'loading' || mode === 'down'} onclick={begin}>Sign the guestbook</button>{/if}
 	</div>
@@ -292,6 +303,19 @@
 	path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 	.acts, .review { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 	.button:disabled { opacity: 0.55; cursor: progress; }
+	.off { position: relative; }
+	.off .button, .off .button:hover { opacity: 0.55; cursor: not-allowed; background: var(--brand); scale: none; }
+	.tip {
+		position: absolute; z-index: 5; bottom: calc(100% + 0.4rem); left: 50%; translate: -50% 0.3rem;
+		width: max-content; max-width: 13rem; padding: 0.4rem 0.7rem; border-radius: 8px;
+		background: var(--brand); color: #fff; font-size: 0.85rem; line-height: 1.35;
+		visibility: hidden; opacity: 0; transition: opacity 0.15s, translate 0.15s, visibility 0.15s;
+	}
+	.tip a { color: inherit; }
+	/* Bridges the gap, so the pointer can move onto the tip without it closing. */
+	.tip::after { content: ''; position: absolute; inset: 100% 0 auto; height: 0.5rem; }
+	.off:hover .tip, .off:focus-within .tip { visibility: visible; opacity: 1; translate: -50% 0; }
+	.off.shut .tip { visibility: hidden; opacity: 0; }
 	.review button, .link { font: inherit; color: var(--accent); background: none; border: 0; padding: 0.4rem 0; text-decoration: underline; cursor: pointer; }
 	small { font-size: 0.8125rem; color: var(--accent); }
 	.problem { color: var(--accent); margin-block: 0.75rem; }
