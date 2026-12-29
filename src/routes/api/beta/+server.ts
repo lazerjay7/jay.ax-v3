@@ -5,8 +5,12 @@ import type { RequestHandler } from './$types';
 
 export const prerender = false;
 
-/** How the beta branch compares with main, or null if GitHub won't say. Only the test site has any use for it. */
-export const GET: RequestHandler = async () => {
+const answer = async (now: boolean) => {
 	if (!BETA) error(404, 'Not found');
-	return json(await drift(), { headers: { 'cache-control': 'no-store' } });
+	return json(await drift(now), { headers: { 'cache-control': 'no-store' } });
 };
+
+/** How the beta branch compares with main, or null if GitHub won't say. Only the test site has any use for it. */
+export const GET: RequestHandler = () => answer(false);
+/** The same, but checks with GitHub first. */
+export const POST: RequestHandler = () => answer(true);

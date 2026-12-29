@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { BETA } from '$app/env/public';
 	import { version } from '../../package.json';
-	import { branch, compare } from './beta.svelte.ts';
+	import { branch, compare, recheck } from './beta.svelte.ts';
 	import { changelog } from './changelog.ts';
 	import { beta, home } from './content.ts';
 
@@ -28,7 +28,7 @@
 				</section>
 			{/each}
 		</div>
-		{#if BETA}<p>This is the beta site{branch.words && `, ${branch.words}`}. <a href={home}>Go to the real one</a></p>
+		{#if BETA}<p>This is the beta site{branch.words && `: ${branch.words}`}. <button class="again" onclick={recheck}>Check again</button> or <a href={home}>go to the real one</a></p>
 		{:else}<p>Want to see what's coming? <a href={beta}>Have a look at the beta site</a></p>{/if}
 		<button class="button quiet" onclick={() => dialog.close()}>Close</button>
 	</div>
@@ -37,6 +37,8 @@
 <style>
 	.version { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0.6rem; margin: -0.6rem; cursor: pointer; pointer-events: auto; text-decoration: underline dotted; text-underline-offset: 0.3em; }
 	.version:hover { color: var(--accent); }
+	.again { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+	.again:hover { color: var(--accent); }
 	dialog { pointer-events: auto; font-size: 0.9375rem; }
 	.box { display: flex; flex-direction: column; align-items: flex-start; gap: 1.5rem; width: min(92vw, 32rem); max-height: min(85dvh, 40rem); padding: 2rem; border-radius: 20px; background: var(--bg); }
 	h2 { font-size: 1.75rem; margin: 0; }

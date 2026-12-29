@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import '../app.css';
 	import { BETA } from '$app/env/public';
-	import { branch, compare } from '#lib/beta.svelte.ts';
+	import { branch, compare, recheck } from '#lib/beta.svelte.ts';
 	import Cursor from '#lib/Cursor.svelte';
 	import Nav from '#lib/Nav.svelte';
 	import ThemeToggle from '#lib/ThemeToggle.svelte';
@@ -19,7 +19,7 @@
 </svelte:head>
 
 <a class="skip" href="#main">Skip to content</a>
-{#if BETA}<p class="beta">beta{#if branch.words}<span>{branch.words}</span>{/if}</p>{/if}
+{#if BETA}<button class="beta" title="Check again" onclick={recheck}>beta{#if branch.words}<span>{branch.words}</span>{/if}</button>{/if}
 <Cursor />
 <ThemeToggle />
 <Nav />
@@ -30,7 +30,8 @@
 	/* Sits in the space every page leaves at the bottom. */
 	:global(body) { position: relative; }
 	/* Only on the test site. Mirrors the theme button in the other corner. */
-	.beta { position: fixed; z-index: 11; top: 1.1rem; left: 1.25rem; display: flex; align-items: center; gap: 0.6rem; min-height: 44px; padding: 0 0.9rem; border-radius: 12px; font-size: 0.875rem; font-weight: 600; background: var(--brand); color: #fff; pointer-events: none; }
+	.beta { position: fixed; z-index: 11; top: 1.1rem; left: 1.25rem; display: flex; align-items: center; gap: 0.6rem; min-height: 44px; padding: 0 0.9rem; border: 0; border-radius: 12px; font: inherit; letter-spacing: inherit; font-size: 0.875rem; font-weight: 600; background: var(--brand); color: #fff; cursor: pointer; }
+	.beta:hover { background: #a30504; }
 	.beta span { font-weight: 400; }
 	@media (max-width: 64rem) { .beta { position: absolute; } }
 	/* The menu or the theme button is in the way at these sizes. The changelog still says. */
