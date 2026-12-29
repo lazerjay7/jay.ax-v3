@@ -7,7 +7,7 @@
 	const server = $derived(homelab.servers[selected]);
 </script>
 
-<div class="split">
+<div class="split arrive">
 	<div class="intro">
 		{#each homelab.intro as p}<p><Fill text={p} /></p>{/each}
 	</div>

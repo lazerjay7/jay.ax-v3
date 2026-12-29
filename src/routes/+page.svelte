@@ -72,7 +72,7 @@
 <main id="main" tabindex="-1">
 	<section id="home">
 		<div class="hero">
-			<div class="intro">
+			<div class="intro arrive">
 				<h1 aria-label={name}>
 					<button class="slashes" aria-hidden="true" tabindex="-1" onclick={launch}>{#each '///' as s, i}<span style:--i={i}>{s}</span>{/each}</button><!--
 					-->{#each name as letter, i}<span class="letter" aria-hidden="true" style:--i={i}>{letter}</span>{/each}
@@ -84,7 +84,7 @@
 			<Portrait />
 		</div>
 
-		<div class="about">
+		<div class="about arrive">
 			<Now {time} />
 			<div class="bio">
 				{#each bio as p}<p><Fill text={live(p)} /></p>{/each}
@@ -128,7 +128,7 @@
 		align-items: center; padding-top: 9rem; margin-bottom: 6.5rem;
 	}
 	h1 {
-		position: relative; isolation: isolate; width: fit-content; white-space: nowrap;
+		animation: none; position: relative; isolation: isolate; width: fit-content; white-space: nowrap;
 		font: 600 clamp(5.5rem, 12vw, 8.5rem) / 1 var(--display); letter-spacing: -0.075em; margin-bottom: 1.5rem;
 	}
 	.slashes {

@@ -13,10 +13,10 @@
 	const turn = (by: number) => (open = (open + by + photos.length) % photos.length);
 </script>
 
-<div class={['cars', { single: cars.length === 1 }]}>
+<div class={['cars arrive', { single: cars.length === 1 }]}>
 	{#each cars as car}
-		<article>
-			<div class="shots">
+		<article class="arrive">
+			<div class="shots arrive">
 				{#each photos.filter((p) => p.folder === car.folder) as p, i}
 					<button onclick={() => show(p.src)} aria-label="Open {car.name}: {p.title}"><img src={p.small} srcset="{p.small} 480w, {p.large} 1200w" sizes={i ? '(max-width: 48rem) 30vw, 13rem' : '(max-width: 48rem) 90vw, 38rem'} alt="{car.name}, {p.title}" loading="lazy" /></button>
 				{:else}

@@ -46,7 +46,7 @@
 </div>
 
 <style>
-	.hold { animation: float 6s ease-in-out 3; }
+	.hold { animation: arrive 0.6s 0.25s var(--ease) backwards, float 6s 1s ease-in-out 3; }
 	@keyframes float { 0%, 100% { translate: 0 0; } 25% { translate: 0 6px; } 75% { translate: 0 -6px; } }
 	.photo {
 		display: grid; place-items: center; width: 100%; padding: 0; font: inherit; color: inherit; cursor: pointer; aspect-ratio: 1.06; border-radius: 40px; overflow: hidden;

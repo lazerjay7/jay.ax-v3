@@ -56,5 +56,17 @@ dialog[open] { animation: rise 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
 @keyframes rise { from { opacity: 0; translate: 0 50px; } }
 @keyframes appear { from { opacity: 0; } }
 
+/* When a page opens, the things inside .arrive come up into place one after another. Something inside that's also
+   .arrive stays put and passes it on to its own. :where means any other rule can overrule this. */
+:where(.arrive) > :where(:not(.arrive)) { animation: arrive 0.5s calc(0.08s + var(--i, 0) * 0.06s) var(--ease) backwards; }
+.arrive > :nth-child(2) { --i: 1; }
+.arrive > :nth-child(3) { --i: 2; }
+.arrive > :nth-child(4) { --i: 3; }
+.arrive > :nth-child(5) { --i: 4; }
+.arrive > :nth-child(6) { --i: 5; }
+.arrive > :nth-child(7) { --i: 6; }
+.arrive > :nth-child(n + 8) { --i: 7; }
+@keyframes arrive { from { opacity: 0; translate: 0 1.1rem; } }
+
 /* Outline of the slashes by the name. Registered so that it can fade between colours. Matches --brand. */
 @property --edge { syntax: '<color>'; inherits: true; initial-value: #c20605; }

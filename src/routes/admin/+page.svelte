@@ -14,7 +14,7 @@
 	<meta name="robots" content="noindex" />
 </svelte:head>
 
-<main id="main" tabindex="-1">
+<main id="main" class="arrive" tabindex="-1">
 	<h1>admin</h1>
 	<dl>
 		<div><dt>guestbook.db</dt><dd>{kb(data.files.guestbook)}</dd></div>

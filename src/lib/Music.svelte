@@ -230,7 +230,7 @@
 </div>
 
 <style>
-	.latest { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2.5rem; align-items: center; margin-bottom: 4rem; }
+	.latest { animation: none; display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2.5rem; align-items: center; margin-bottom: 4rem; }
 	.latest .art { margin: 0; }
 	.layer { position: absolute; inset: 0; background: var(--raised); }
 	/* Three slashes that cross the cover when the song changes. Out of sight otherwise. */

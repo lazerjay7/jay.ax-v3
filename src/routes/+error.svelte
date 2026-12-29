@@ -6,7 +6,7 @@
 
 <svelte:head><title>{page.status} | jay.ax</title></svelte:head>
 
-<main id="main" tabindex="-1">
+<main id="main" class="arrive" tabindex="-1">
 	<h1><span aria-hidden="true">///</span>{page.status}</h1>
 	<p>{lost ? "There's no page here." : 'Something broke. Try again in a minute.'}</p>
 	<a class="button" href="/">Back to the homepage</a>

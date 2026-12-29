@@ -32,7 +32,7 @@
 	<meta name="robots" content="noindex" />
 </svelte:head>
 
-<main id="main" tabindex="-1">
+<main id="main" class="arrive" tabindex="-1">
 	<a class="back" href="/admin">← admin</a>
 	<h1>covers</h1>
 	<nav aria-label="Kind of cover">
