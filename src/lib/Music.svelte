@@ -10,10 +10,10 @@
 	import type { Album, Artist, Genre, Range, Song, Source, Top, Track } from './music.ts';
 	import Slashes from './Slashes.svelte';
 
-	const periods: { id: Range; label: string }[] = [
-		{ id: 'this_week', label: 'week' },
-		{ id: 'this_month', label: 'month' },
-		{ id: 'this_year', label: 'year' }
+	const periods: { id: Range; label: string; days: number }[] = [
+		{ id: 'this_week', label: 'week', days: 7 },
+		{ id: 'this_month', label: 'month', days: 30 },
+		{ id: 'this_year', label: 'year', days: 365 }
 	];
 
 	const sources: Record<Source, string> = {
@@ -28,6 +28,7 @@
 	let songs = $state<Song[]>([]);
 	let artists = $state<Artist[]>([]);
 	let genres = $state<Genre[]>([]);
+	let counted = $state(false); // the lists were added up by the site
 	let status = $state<'loading' | 'done' | 'failed'>('loading'); // the top lists
 	let pointed = $state(-1); // the top album being pointed at, whose cover moves if it can
 	const listening = new Listening(); // recently played, which can fail on its own
@@ -60,7 +61,8 @@
 		}).reverse();
 	});
 
-	const said = $derived(status === 'done' ? `Showing this ${periods.find((p) => p.id === period)?.label}` : '');
+	const shown = $derived(periods.find((p) => p.id === showing));
+	const said = $derived(status !== 'done' ? '' : counted ? `Showing the last ${shown?.days} days` : `Showing this ${shown?.label}`);
 
 	const plays = (n: number) => `${n} ${n === 1 ? 'play' : 'plays'}`;
 	const about = (x: { genres: string[]; year: number }) => [x.genres[0], x.year || ''].filter(Boolean).join(', ');
@@ -78,7 +80,7 @@
 		lists.set(id, { data, at: Date.now() });
 		return data;
 	}
-	const show = (id: Range, data: Top) => { ({ albums, songs, artists, genres } = data); showing = id; status = 'done'; };
+	const show = (id: Range, data: Top) => { ({ albums, songs, artists, genres, counted } = data); showing = id; status = 'done'; };
 
 	/** Loads the periods that aren't showing, ready for when they're picked. */
 	async function others() {
@@ -174,6 +176,7 @@
 </div>
 
 <p class="unseen" role="status">{said}</p>
+{#if status === 'done' && counted && songs.length}<p class="source behind counted">Last {shown?.days} days, from the local list</p>{/if}
 {#if status === 'failed'}
 	<p class="failed" role="alert">Top albums, songs and artists aren't available right now. <button class="again" onclick={() => { status = 'loading'; top(period); }}>Try again</button></p>
 {:else}
@@ -184,7 +187,7 @@
 					<span class="art">{#if a.cover}{#key a.cover}<Cover src={a.cover} thumb={a.thumb} />{/key}{/if}{#if a.animated && pointed === i}<Animated src={a.animated} />{/if}</span>
 					<strong>{a.name}</strong><span>{a.artist}</span>{#if about(a)}<span>{about(a)}</span>{/if}<span>{plays(a.plays)}</span>
 				</a>
-			{:else}<p class="none">No top albums{artists.length || songs.length ? '' : ', songs or artists'} for this period yet. ListenBrainz updates these daily.</p>{/each}{/key}
+			{:else}<p class="none">No top albums{artists.length || songs.length ? '' : ', songs or artists'} for this period yet.</p>{/each}{/key}
 		{:else}
 			{#each { length: 5 }}<div aria-hidden="true"><span class="art shimmer"></span></div>{/each}
 		{/if}
@@ -256,6 +259,7 @@
 	.head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.75rem; }
 	.source { font-size: 0.8125rem; }
 	.source::before { content: ''; display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.5rem; border-radius: 50%; background: var(--dot); }
+	.counted { margin: -0.5rem 0 1.5rem; }
 	.synced { --dot: #23a55a; }
 	.behind { --dot: #f0b232; }
 	.down { --dot: #f23f43; }

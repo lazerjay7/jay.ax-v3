@@ -3,7 +3,7 @@
 import { read, save } from './lookups.ts';
 import type { RawTrack } from './music.ts';
 
-const KEEP = 50;
+const KEEP = 200; // most of a day, however much of it was spent listening
 const HALF_HOUR = 30 * 60_000;
 
 type Play = RawTrack & { listened_at: number };

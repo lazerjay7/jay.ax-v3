@@ -6,16 +6,17 @@ import { ranges, type Range, type Recent, type Source, type Top, type Track } fr
 import { animated } from './animated.ts';
 import { appleCover, appleVideo, cover, type Size, type Stored } from './covers.ts';
 import { fromApple, genres, year, type Meta } from './genres.ts';
+import { add, count, newest, type Listen } from './listens.ts';
 import { fresh, read, save, stored } from './lookups.ts';
 import { behind, merge, seen } from './plays.ts';
 
 type Art = { caa_id?: number | null; caa_release_mbid?: string | null };
-type RawAlbum = Art & { release_group_name: string; release_group_mbid?: string | null; artist_name: string; listen_count: number };
-type RawSong = Art & { track_name: string; artist_name: string; release_name?: string | null; recording_mbid?: string | null; listen_count: number };
-type RawArtist = { artist_name: string; artist_mbid?: string | null; listen_count: number };
+export type RawAlbum = Art & { release_group_name: string; release_group_mbid?: string | null; artist_name: string; listen_count: number };
+export type RawSong = Art & { track_name: string; artist_name: string; release_name?: string | null; recording_mbid?: string | null; listen_count: number };
+export type RawArtist = { artist_name: string; artist_mbid?: string | null; listen_count: number };
 export type RawTrack = {
 	listened_at?: number;
-	track_metadata: { track_name: string; artist_name: string; release_name?: string; additional_info?: { release_artist_name?: string; duration_ms?: number; duration?: number }; mbid_mapping?: (Art & { recording_mbid?: string }) | null };
+	track_metadata: { track_name: string; artist_name: string; release_name?: string; additional_info?: { release_artist_name?: string; duration_ms?: number; duration?: number }; mbid_mapping?: (Art & { recording_mbid?: string; release_group_mbid?: string; artists?: { artist_credit_name: string; artist_mbid?: string }[] }) | null };
 };
 type Song = { artistId?: number; artistName: string; trackName?: string; collectionName?: string; collectionArtistName?: string; artistViewUrl?: string; artworkUrl100?: string; trackViewUrl?: string; collectionViewUrl?: string; primaryGenreName?: string; releaseDate?: string };
 
@@ -328,6 +329,34 @@ const history = () =>
 		}
 	}));
 
+const PAGE = 200; // more than this can take too long to arrive
+const PAGES = 10;
+
+/**
+ * Brings the site's own copy of the listens up to date. The first time, it goes back through the last 2,000. After that it
+ * only needs the last few days: they can be logged late, or changed.
+ */
+const sync = () =>
+	keep('listens', 1800, async () => {
+		const from = newest() - 3 * 86400;
+		const got: Listen[] = [];
+		for (let page = 0; page < PAGES; page++) {
+			const before = got.at(-1)?.listened_at;
+			const { listens = [] }: { listens?: Listen[] } = (await ask(`user/${user}/listens?count=${PAGE}${before ? `&max_ts=${before + 1}` : ''}`)) ?? {};
+			got.push(...listens); // the last one comes round again, along with any others from that second
+			if (listens.length < PAGE || listens.at(-1)!.listened_at < from) break;
+		}
+		add(got); // all at once, because stopping halfway would leave a gap that never gets filled
+	}).catch((e) => console.warn("[music] couldn't update the listens:", e.message));
+
+/** A period's top lists added up here, for when ListenBrainz has none. */
+const own = (range: Range) =>
+	keep(`own\n${range}`, ({ late }) => (late ? 2 : 60), async () => {
+		// Without it, what's here already still counts. The very first time that's nothing, so the page is told to ask again.
+		const late = (await within(4000, sync())) === 'slow';
+		return { late, lists: count(range) };
+	});
+
 /**
  * Keeps an eye on what's playing even when nobody's on the site, so that plays.ts misses nothing.
  * It also gets every period's top lists ready ahead of time, covers and all, so no visitor has to wait for them.
@@ -343,6 +372,7 @@ export function watch() {
 	let stopped = false;
 	const warm = async () => {
 		let waiting = false;
+		await sync(); // even when it isn't needed, so it's all here when it is
 		for (const range of ranges) waiting = (await top(range).catch(() => null))?.waiting || waiting;
 		if (!stopped) next = setTimeout(warm, waiting ? 60_000 : 10 * 60_000);
 	};
@@ -426,18 +456,25 @@ const describe = ([al, so]: any[]) => Promise.all([
 	details('recording', ((so?.recordings ?? []) as RawSong[]).map((s) => s.recording_mbid))
 ]);
 
+// Just after midnight on a Monday, ListenBrainz can still be handing out last week's.
+const current = (list: any) => !!list && list.to_ts * 1000 > Date.now();
+
 export async function top(range: Range): Promise<Top> {
 	// ListenBrainz only adds these up about once a day, so there's no use nagging it.
 	const key = `top\n${range}`;
-	const [al, so, ar] = await prompt(key, keepSaved(key, 3 * 3600, async () => {
+	const theirs = await prompt(key, keepSaved(key, 3 * 3600, async () => {
 		// More songs than are shown, to add up the genres.
 		const lists = await Promise.all([['release-groups', 5], ['recordings', 500], ['artists', 5]].map(([what, count]) => ask(`stats/user/${user}/${what}?range=${range}&count=${count}`)));
 		await within(4000, describe(lists)); // so the last lists stay up until these are ready to show
 		return lists;
-	}));
+	})).catch((e: unknown) => e);
+	const counted = !Array.isArray(theirs) || !theirs.every(current);
+	const ours = counted ? await own(range) : undefined;
+	const [al, so, ar] = ours?.lists ?? (theirs as any[]);
+	if (!Array.isArray(theirs) && !ours?.late && !so.recordings.length) throw theirs; // no answer, and nothing here either
 	const rawAlbums: RawAlbum[] = al?.release_groups ?? [];
 	const played: RawSong[] = so?.recordings ?? [];
-	let waiting = false;
+	let waiting = !!ours?.late;
 	const found = await within(4000, describe([al, so]));
 	if (found === 'slow') waiting = true;
 	const [albumMetas, songMetas] = found === 'slow' ? [{}, {}] : found;
@@ -482,5 +519,5 @@ export async function top(range: Range): Promise<Top> {
 		if (page === 'slow') waiting = true;
 		return { name: a.artist_name, url: (page !== 'slow' && page) || link('artist', a.artist_mbid), plays: a.listen_count };
 	}));
-	return { albums, songs, artists, genres: topGenres, waiting };
+	return { albums, songs, artists, genres: topGenres, counted, waiting };
 }

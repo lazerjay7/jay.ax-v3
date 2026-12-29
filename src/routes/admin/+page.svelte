@@ -40,7 +40,7 @@
 		</table>
 	</div>
 
-	<h2 id="plays">Songs recorded here <small>{data.plays.length}, keeps the last 50</small></h2>
+	<h2 id="plays">Songs recorded here <small>{data.plays.length}, keeps the last 200</small></h2>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="table" role="region" aria-labelledby="plays" tabindex="0">
 		<table>
