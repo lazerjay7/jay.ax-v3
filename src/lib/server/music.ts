@@ -1,6 +1,7 @@
 // The owner's listening, from ListenBrainz: https://listenbrainz.readthedocs.io/en/latest/users/api/
 // Answers are shared between visitors, so a busy day here doesn't mean a busy day there.
 import { Agent, request } from 'node:https';
+import { changelog } from '#lib/changelog.ts';
 import { listenbrainz } from '#lib/content.ts';
 import { ranges, type Range, type Recent, type Source, type Top, type Track } from '#lib/music.ts';
 import { animated } from './animated.ts';
@@ -79,14 +80,16 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const line = new Agent({ keepAlive: true, maxSockets: 1, autoSelectFamilyAttemptTimeout: 2000 });
 const CONNECT = 12_000;
 const ANSWER = 3000;
+// ListenBrainz can block anyone who doesn't say how to reach them.
+const AGENT = `jay.ax-music/${changelog[0].version} ( https://jay.ax )`;
 const open = new WeakSet<object>(); // connections that are ready to use
 
 function send(path: string, body?: unknown) {
-	return new Promise<{ status: number; wait: number; text: string }>((done, fail) => {
+	return new Promise<{ status: number; wait: number; json: boolean; text: string }>((done, fail) => {
 		const data = body ? JSON.stringify(body) : undefined;
 		const req = request(`https://api.listenbrainz.org/1/${path}`, {
 			agent: line, method: data ? 'POST' : 'GET',
-			headers: { 'user-agent': 'personal-site-music/1.0', ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) }
+			headers: { 'user-agent': AGENT, ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) }
 		});
 		let timer: ReturnType<typeof setTimeout>;
 		const limit = (ms: number) => {
@@ -108,20 +111,46 @@ function send(path: string, body?: unknown) {
 		req.on('response', (res) => {
 			let text = '';
 			res.setEncoding('utf8').on('data', (part) => (text += part)).on('error', fail);
-			res.on('end', () => done({ status: res.statusCode ?? 0, wait: Number(res.headers['x-ratelimit-reset-in']) || 5, text }));
+			res.on('end', () => done({ status: res.statusCode ?? 0, wait: Number(res.headers['x-ratelimit-reset-in']) || 5, json: !!res.headers['content-type']?.includes('json'), text }));
 		});
 		req.end(data);
 	});
 }
 
+// ListenBrainz allows one request a second: https://listenbrainz.readthedocs.io/en/latest/users/api/#rate-limiting
+let free = 0; // when the next one can go
+async function turn() {
+	const at = Math.max(Date.now(), free);
+	free = at + 1000;
+	await sleep(at - Date.now());
+}
+
+// When it takes the server for a scraper, it answers with a "Verifying your browser" page, as a 200. Asking more only makes that
+// look right, so everything stops for 2 minutes, then twice as long each time it's still there, up to an hour.
+const REFUSED = 2 * 60_000;
+let refused = { until: 0, wait: REFUSED };
+
 // ListenBrainz sometimes leaves a request on read, then answers the next one at once.
-// So a silent one is retried straight away, but an error or "too many requests" gets some room first.
+// So a silent one is retried on the next turn, but an error or "too many requests" gets some room first.
 async function ask(path: string, body?: unknown) {
-	const start = Date.now();
+	let start = 0;
 	for (let left = 3; ; left--) {
 		let pause = 0;
+		if (Date.now() >= refused.until) await turn();
+		if (Date.now() < refused.until) throw new Error('ListenBrainz is refusing this server for now');
+		start ||= Date.now();
 		try {
-			const { status, wait, text } = await send(path, body);
+			const { status, wait, json, text } = await send(path, body);
+			if (status === 200 && !json) {
+				left = 0;
+				// Any others already on their way don't count as asking again.
+				if (Date.now() >= refused.until) {
+					refused = { until: Date.now() + refused.wait, wait: Math.min(refused.wait * 2, 3600_000) };
+					console.warn(`[music] ListenBrainz wants to verify a browser, so it's left alone until ${new Date(refused.until).toISOString()}`);
+				}
+				throw new Error('ListenBrainz wants to verify a browser');
+			}
+			if (status < 300) refused.wait = REFUSED;
 			if (status === 204) return null; // nothing worked out for this period yet
 			if (status >= 200 && status < 300) {
 				const answer = JSON.parse(text);
