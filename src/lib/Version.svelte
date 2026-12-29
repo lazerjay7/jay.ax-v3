@@ -6,7 +6,9 @@
 	import { beta, home } from './content.ts';
 
 	let dialog = $state<HTMLDialogElement>()!;
+	let fresh = $state(false); // just opened
 	const open = () => {
+		fresh = true;
 		dialog.showModal();
 		if (BETA) compare(); // the page may have been open a while
 	};
@@ -18,9 +20,9 @@
 <dialog bind:this={dialog} aria-labelledby="changelog" onclick={(e) => e.target === dialog && dialog.close()}>
 	<div class="box">
 		<h2 id="changelog">Changelog</h2>
-		<!-- Can be scrolled with the keyboard, so it needs to take focus. -->
+		<!-- Can be scrolled with the keyboard, so it needs to take focus. It gets it on opening, when an outline would look like a mistake. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="list" role="region" aria-labelledby="changelog" tabindex="0">
+		<div class={['list', { fresh }]} role="region" aria-labelledby="changelog" tabindex="0" onblur={() => (fresh = false)}>
 			{#each changelog as c}
 				<section>
 					<h3>v{c.version} <time datetime={c.date}>{date.format(new Date(c.date))}</time></h3>
@@ -43,6 +45,7 @@
 	.box { display: flex; flex-direction: column; align-items: flex-start; gap: 1.5rem; width: min(92vw, 32rem); max-height: min(85dvh, 40rem); padding: 2rem; border-radius: 20px; background: var(--bg); }
 	h2 { font-size: 1.75rem; margin: 0; }
 	.list { width: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 1.5rem; }
+	.fresh { outline: none; }
 	h3 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 1rem; font-size: 1rem; margin-bottom: 0.6rem; }
 	time { font-weight: 400; font-size: 0.8125rem; color: var(--soft); padding-right: 0.75rem; }
 	ul { padding-left: 1.2rem; }
