@@ -17,7 +17,7 @@ export type RawTrack = {
 	listened_at?: number;
 	track_metadata: { track_name: string; artist_name: string; release_name?: string; additional_info?: { release_artist_name?: string; duration_ms?: number; duration?: number }; mbid_mapping?: (Art & { recording_mbid?: string }) | null };
 };
-type Song = { artistId?: number; artistName: string; trackName?: string; collectionName?: string; collectionArtistName?: string; artworkUrl100?: string; trackViewUrl?: string; collectionViewUrl?: string; primaryGenreName?: string; releaseDate?: string };
+type Song = { artistId?: number; artistName: string; trackName?: string; collectionName?: string; collectionArtistName?: string; artistViewUrl?: string; artworkUrl100?: string; trackViewUrl?: string; collectionViewUrl?: string; primaryGenreName?: string; releaseDate?: string };
 
 type Kept = { until: number; value: Promise<unknown>; good?: { v: unknown } };
 const kept = new Map<string, Kept>();
@@ -193,8 +193,8 @@ type Wanted = { artist: string; lead?: string; name?: string; album?: string | n
 
 /**
  * ListenBrainz has no cover for music it hasn't matched to MusicBrainz, which for small artists can be never.
- * Apple's public search fills in, for recent songs and the top lists alike. Apple provides the art to promote the music,
- * so the music links there too.
+ * Apple's public search fills in, for recent songs and the top lists alike. It's also where everything links to,
+ * wherever its cover came from. ListenBrainz is only linked when Apple doesn't have something.
  */
 function apple({ artist, lead = artist, name, album }: Wanted) {
 	const key = `apple\n${artist}\n${name ?? ''}\n${album}`;
@@ -228,6 +228,23 @@ function apple({ artist, lead = artist, name, album }: Wanted) {
 		const found = named.length ? pick(await itunes('lookup', { id: named.map((x) => x.artistId).join(), entity: 'song', limit: '200', sort: 'recent' })) : null;
 		return found ?? pick(await search(term, 'song', 'GB'));
 	};
+	return keep(key, 86400, () => stored(key, look)).catch(() => null);
+}
+
+/**
+ * An artist's page on Apple Music. Many artists share a name, so it's found through one of their songs that was played.
+ */
+async function appleArtist(artist: string, played: RawSong[]): Promise<string | null> {
+	const look = async () => {
+		for (const s of played.filter((s) => plain(s.artist_name) === plain(artist)).slice(0, 3)) {
+			const url = (await apple({ artist, name: s.track_name, album: s.release_name }))?.url ?? '';
+			const id = /[?&]i=(\d+)/.exec(url)?.[1] ?? /\/(\d+)(?:\?|$)/.exec(url)?.[1];
+			const page = id && (await itunes('lookup', { id })).find((x) => plain(x.artistName) === plain(artist))?.artistViewUrl;
+			if (page) return page.split('?')[0];
+		}
+		return null;
+	};
+	const key = `artist\n${artist}`;
 	return keep(key, 86400, () => stored(key, look)).catch(() => null);
 }
 
@@ -382,9 +399,8 @@ export async function recent(): Promise<Recent> {
 			const meta = metas[m.mbid_mapping?.recording_mbid ?? ''];
 			const known = genresOf(meta, m.artist_name, info?.release_artist_name);
 			// A new song shows up straight away. If Apple is slow, its cover follows the next time the page asks.
-			// The song playing now asks even when nothing's missing, in case its cover is animated.
-			const complete = !!own && !!known.length;
-			const asked = complete && t.listened_at ? null : await within(complete ? 300 : 1500, apple({ artist: m.artist_name, lead: info?.release_artist_name || undefined, name: m.track_name, album: m.release_name }));
+			// If only its link is missing, there's less of a wait.
+			const asked = await within(own && known.length ? 300 : 1500, apple({ artist: m.artist_name, lead: info?.release_artist_name || undefined, name: m.track_name, album: m.release_name }));
 			if (asked === 'slow') waiting = true;
 			const other = asked === 'slow' ? null : asked;
 			const theirs = own ? NONE : await art(other?.cover, t.listened_at ? 'small' : 'large');
@@ -396,7 +412,7 @@ export async function recent(): Promise<Recent> {
 				album: albumName(m.release_name, m.track_name),
 				length: Math.round(info?.duration_ms ? info.duration_ms / 1000 : (info?.duration ?? 0)),
 				cover: own || theirs.src, thumb: thumb || undefined, animated: video.src || undefined,
-				url: (own && !video.src ? undefined : other?.url) ?? link('track', m.mbid_mapping?.recording_mbid),
+				url: other?.url ?? link('track', m.mbid_mapping?.recording_mbid),
 				genres: known.length ? known : (other?.genres ?? []), year: meta?.year || other?.year || 0
 			};
 		})
@@ -434,17 +450,14 @@ export async function top(range: Range): Promise<Top> {
 		const known = genresOf(meta, wanted.artist);
 		const large = size === 'large';
 		const mine = { cover: own?.src ?? '', thumb: (large && find(a, 'small')?.src) || undefined, genres: known, year: meta?.year ?? 0 };
-		// Albums always ask, in case their cover is animated.
-		if (own?.waiting || (own?.src && known.length && wanted.name)) return mine;
 		const other = await within(2000, apple(wanted));
 		if (other === 'slow') waiting = true;
 		if (other === 'slow' || !other) return mine;
-		const [theirs, video] = await Promise.all([mine.cover ? NONE : art(other.cover, size), wanted.name ? NONE : moving(other.url, 2000)]);
+		const [theirs, video] = await Promise.all([mine.cover || own?.waiting ? NONE : art(other.cover, size), wanted.name ? NONE : moving(other.url, 2000)]);
 		waiting ||= theirs.waiting || video.waiting;
 		return {
 			genres: known.length ? known : other.genres, year: mine.year || other.year,
-			cover: mine.cover || theirs.src, thumb: mine.cover ? mine.thumb : (large && appleCover(other.cover, 'small').src) || undefined, animated: video.src || undefined,
-			...(mine.cover && !video.src ? {} : { url: other.url })
+			cover: mine.cover || theirs.src, thumb: mine.cover || own?.waiting ? mine.thumb : (large && appleCover(other.cover, 'small').src) || undefined, animated: video.src || undefined, url: other.url
 		};
 	};
 	const [albums, songs] = await Promise.all([
@@ -464,6 +477,10 @@ export async function top(range: Range): Promise<Top> {
 		if (name) totals.set(name, (totals.get(name) ?? 0) + s.listen_count);
 	});
 	const topGenres = [...totals].map(([name, plays]) => ({ name, plays })).sort((a, b) => b.plays - a.plays).slice(0, 5);
-	const artists = ((ar?.artists ?? []) as RawArtist[]).map((a) => ({ name: a.artist_name, url: link('artist', a.artist_mbid), plays: a.listen_count }));
+	const artists = await Promise.all(((ar?.artists ?? []) as RawArtist[]).map(async (a) => {
+		const page = await within(2000, appleArtist(a.artist_name, played));
+		if (page === 'slow') waiting = true;
+		return { name: a.artist_name, url: (page !== 'slow' && page) || link('artist', a.artist_mbid), plays: a.listen_count };
+	}));
 	return { albums, songs, artists, genres: topGenres, waiting };
 }
