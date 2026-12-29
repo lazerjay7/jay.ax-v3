@@ -19,8 +19,8 @@
 	<dl>
 		<div><dt>guestbook.db</dt><dd>{kb(data.files.guestbook)}</dd></div>
 		<div><dt>music.db</dt><dd>{kb(data.files.music)}</dd></div>
-		<div><dt>covers</dt><dd>{data.files.covers}</dd></div>
-		<div><dt>animated covers</dt><dd>{data.files.animated}</dd></div>
+		<div><dt>covers</dt><dd><a href="/admin/covers" aria-label="See all {data.files.covers} covers">{data.files.covers}</a></dd></div>
+		<div><dt>animated covers</dt><dd><a href="/admin/covers?kind=animated" aria-label="See all {data.files.animated} animated covers">{data.files.animated}</a></dd></div>
 	</dl>
 
 	<h2 id="signatures">Signatures <small>{data.signatures.length}</small></h2>
@@ -69,9 +69,16 @@
 	main { width: min(90%, 64rem); margin-inline: auto; padding: 9rem 0 6rem; }
 	h1 { font-size: clamp(2.75rem, 8vw, 4.5rem); font-weight: 700; letter-spacing: -0.07em; margin-bottom: 2rem; }
 	dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
-	dl div { padding: 1rem 1.25rem; border-radius: 10px; background: var(--raised); }
+	dl div { position: relative; padding: 1rem 1.25rem; border-radius: 10px; background: var(--raised); }
 	dt { font-size: 0.8125rem; }
 	dd { margin: 0; font-size: clamp(1.1rem, 4vw, 1.75rem); font-weight: 600; letter-spacing: -0.05em; line-height: 1.4; color: var(--ink); white-space: nowrap; }
+	/* The link covers its whole tile. */
+	dd a { text-decoration: none; }
+	dd a::before { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+	dd a::after { content: ' →'; color: var(--accent); }
+	dd a:focus-visible { outline: none; }
+	dd a:focus-visible::before { outline: 3px solid var(--accent); outline-offset: 4px; }
+	dl div:has(a):hover { background: var(--line); }
 	h2 { font-size: 1.1rem; letter-spacing: -0.02em; margin: 3rem 0 1rem; }
 	small { font-weight: 400; color: var(--soft); }
 	.table { max-height: 30rem; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }

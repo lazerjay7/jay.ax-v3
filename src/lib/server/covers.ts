@@ -80,6 +80,13 @@ export function appleCover(url: string, kind: Kind = 'jpg'): Stored {
 	return known ? store(url, kind) : { src: '', waiting: false };
 }
 
+/** Every stored cover of one kind, newest first, for the admin page. */
+export async function all(kind: Kind) {
+	const names = (await readdir(DIR).catch(() => [])).filter((n) => n.endsWith(`.${kind}`));
+	const found = await Promise.all(names.map((n) => stat(join(DIR, n)).then((s) => ({ src: `/covers/${n}`, size: s.size, at: s.mtimeMs }), () => null)));
+	return found.filter((f) => f !== null).sort((a, b) => b.at - a.at);
+}
+
 /** A stored file. `pick` chooses which bytes, from its size, or null for none of them. */
 export async function read(name: string, pick: (size: number) => { start: number; end: number } | null) {
 	const kind = /^[0-9a-f]{32}\.(jpg|mp4)$/.exec(name)?.[1] as Kind | undefined;
