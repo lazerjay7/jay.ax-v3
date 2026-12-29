@@ -4,16 +4,17 @@ export type Range = (typeof ranges)[number];
 
 /** `genres` has the best fit first and can be empty. `year` is when it came out, or 0 if unknown. */
 type Details = { genres: string[]; year: number };
-/** `animated` is a video of the cover, for albums that have one on Apple Music. */
-export type Album = Details & { name: string; artist: string; url?: string; cover: string; animated?: string; plays: number };
-export type Song = Omit<Album, 'animated'>;
+/** `thumb` is a smaller copy of the cover, to show first. `animated` is a video of it, for albums that have one on Apple Music. */
+export type Album = Details & { name: string; artist: string; url?: string; cover: string; thumb?: string; animated?: string; plays: number };
+export type Song = Omit<Album, 'thumb' | 'animated'>;
 export type Artist = { name: string; url?: string; plays: number };
 export type Genre = { name: string; plays: number };
 /**
  * `at` is in seconds, or 0 while the song is still playing. `length` is in seconds too, or 0 if unknown.
- * `album` is empty for a single, where it would only repeat the song's name. Only the song playing now gets an `animated` cover.
+ * `album` is empty for a single, where it would only repeat the song's name. Only the song playing now gets an `animated` cover,
+ * and a `thumb`.
  */
-export type Track = Details & { name: string; artist: string; album: string; length: number; url?: string; cover: string; animated?: string; at: number };
+export type Track = Details & { name: string; artist: string; album: string; length: number; url?: string; cover: string; thumb?: string; animated?: string; at: number };
 
 /** Where recent songs come from: ListenBrainz, the site's own list because ListenBrainz is late, or whatever was saved because it's down. */
 export type Source = 'synced' | 'behind' | 'down';

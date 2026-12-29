@@ -75,7 +75,7 @@
 		<div>
 			<dt>Listening to {#key song.name}<Slashes />{/key}</dt>
 			<dd class="activity">
-				{#if song.cover}<img src={song.cover} alt="" width="56" height="56" />{/if}
+				{#if song.cover}<img src={song.thumb ?? song.cover} alt="" width="56" height="56" />{/if}
 				<div>
 					<p><a href={song.url ?? '/music'}><strong>{song.name}</strong></a></p>
 					<p>{song.artist}</p>

@@ -9,7 +9,7 @@ import { DATA_DIR } from '$app/env/private';
 const DAY = 86400_000;
 const FOUND = 30 * DAY;
 const MISSING = DAY; // new music can take a while to appear
-const FORGET = 180 * DAY; // not refreshed in this long
+const FORGET = 180 * DAY; // not refreshed in this long. What MusicBrainz said is kept for good: it's tiny, and rarely changes
 
 type Saved<T> = { value: T | null; at: number };
 
@@ -22,7 +22,7 @@ function open() {
 	opened.exec(`PRAGMA journal_mode = WAL;
 		PRAGMA temp_store = MEMORY;
 		CREATE TABLE IF NOT EXISTS lookups (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL)`);
-	opened.prepare('DELETE FROM lookups WHERE at < ?').run(Date.now() - FORGET);
+	opened.prepare("DELETE FROM lookups WHERE at < ? AND key NOT LIKE 'recording\n%' AND key NOT LIKE 'release_group\n%'").run(Date.now() - FORGET);
 	return (db = opened);
 }
 

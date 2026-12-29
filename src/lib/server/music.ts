@@ -2,9 +2,9 @@
 // Answers are shared between visitors, so a busy day here doesn't mean a busy day there.
 import { Agent, request } from 'node:https';
 import { listenbrainz } from '#lib/content.ts';
-import type { Range, Recent, Source, Top, Track } from '#lib/music.ts';
+import { ranges, type Range, type Recent, type Source, type Top, type Track } from '#lib/music.ts';
 import { animated } from './animated.ts';
-import { appleCover, cover, type Stored } from './covers.ts';
+import { appleCover, appleVideo, cover, type Size, type Stored } from './covers.ts';
 import { fromApple, genres, year, type Meta } from './genres.ts';
 import { fresh, read, save, stored } from './lookups.ts';
 import { behind, merge, seen } from './plays.ts';
@@ -61,6 +61,14 @@ function keepSaved<T>(key: string, secs: number, get: () => Promise<T>): Promise
 		save([[key, v]]);
 		return v;
 	});
+}
+
+/** The answer to `next`, which is `key` being refreshed. If that's slow, the last good one does for now. */
+async function prompt<T>(key: string, next: Promise<T>): Promise<T> {
+	const old = kept.get(key)?.good as { v: T } | undefined;
+	if (!old) return next;
+	const got = await within(300, next);
+	return got === 'slow' ? old.v : got;
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -131,7 +139,7 @@ const within = <T>(ms: number, answer: Promise<T>) => Promise.race([answer, slee
 
 const user = encodeURIComponent(listenbrainz);
 const link = (kind: string, id?: string | null) => (id ? `https://listenbrainz.org/${kind}/${id}/` : undefined);
-const find = (a: Art | null | undefined, size: 250 | 500) =>
+const find = (a: Art | null | undefined, size: Size) =>
 	a?.caa_id && a.caa_release_mbid ? cover(a.caa_release_mbid, a.caa_id, size) : null;
 
 const plain = (text = '') => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -145,7 +153,7 @@ type Known = { genres: string[]; year: number; artist: string; artistGenres: str
 
 /**
  * Genres and years from ListenBrainz, by MusicBrainz ID. Each is stored, so only new ones are asked about, all at once.
- * They're extras, so without them the rest still shows.
+ * Old ones are used as they are and refreshed in the background. They're extras, so without them the rest still shows.
  */
 async function details(kind: 'recording' | 'release_group', ids: (string | null | undefined)[]): Promise<Record<string, Known>> {
 	const wanted = [...new Set(ids.filter((id) => !!id) as string[])].sort();
@@ -159,7 +167,7 @@ async function details(kind: 'recording' | 'release_group', ids: (string | null 
 	// Tags get added over time, so something without a genre is tried again sooner.
 	const missing = wanted.filter((id) => !fresh(saved.get(key(id)), !!known[id]?.genres.length));
 	if (missing.length) {
-		const asked = await keep(`${kind}\n${missing}`, 86400, async () => {
+		const asking = keep(`${kind}\n${missing}`, 86400, async () => {
 			const inc = 'artist tag release';
 			const found: Record<string, Meta> = await (kind === 'recording'
 				? ask('metadata/recording/', { recording_mbids: missing, inc })
@@ -171,7 +179,7 @@ async function details(kind: 'recording' | 'release_group', ids: (string | null 
 			save(missing.map((id) => [key(id), answers[id]]));
 			return answers;
 		}).catch(() => ({}));
-		Object.assign(known, asked);
+		if (missing.some((id) => !saved.has(key(id)))) Object.assign(known, await asking);
 	}
 	for (const { artist, artistGenres } of Object.values(known)) if (artist && artistGenres.length) byArtist.set(plain(artist), artistGenres);
 	return known;
@@ -225,17 +233,16 @@ function apple({ artist, lead = artist, name, album }: Wanted) {
 
 const about = (x: Song) => ({ genres: x.primaryGenreName ? [fromApple(x.primaryGenreName)] : [], year: Number(x.releaseDate?.slice(0, 4)) || 0 });
 
-// Apple's search only lists small pictures, but the same address has bigger ones.
-const larger = (src = '') => src.replace('100x100', '600x600');
-
 const NONE: Stored = { src: '', waiting: false };
 
 /** Apple's cover, stored here like the others. A new one usually arrives within a second, so it's given that long. */
-async function art(src: string | undefined, size: 250 | 500): Promise<Stored> {
-	if (!src) return NONE;
-	const url = size === 500 ? larger(src) : src;
-	for (let left = 5; left && appleCover(url).waiting; left--) await sleep(200);
-	return appleCover(url);
+async function art(url: string | undefined, size: Size): Promise<Stored> {
+	if (!url) return NONE;
+	for (let left = 5; ; left--) {
+		const got = appleCover(url, size);
+		if (got.src || !got.waiting || !left) return got;
+		await sleep(200);
+	}
 }
 
 /** The animated cover of an album on Apple Music, if it has one. It's an extra, so nothing waits long for it. */
@@ -247,7 +254,7 @@ async function moving(url: string | undefined, ms: number): Promise<Stored> {
 		throw e;
 	});
 	const found = await within(ms, keep(`animated\n${id}`, 86400, look).catch(() => null));
-	return found === 'slow' ? { src: '', waiting: true } : found ? appleCover(found, 'mp4') : NONE;
+	return found === 'slow' ? { src: '', waiting: true } : found ? appleVideo(found) : NONE;
 }
 
 // The owner's Apple Music is the US one, so that's where their songs are most likely to be.
@@ -292,8 +299,8 @@ const playingNow = () =>
 let down = false; // whether the last try at the history failed
 
 /** The songs before this one. If they're slow to refresh, the last ones do for now, so they never hold up a new song. */
-async function history(): Promise<RawTrack[]> {
-	const next = keepSaved('history', 60, async (): Promise<RawTrack[]> => {
+const history = () =>
+	prompt('history', keepSaved('history', 60, async (): Promise<RawTrack[]> => {
 		try {
 			const answer = await ask(`user/${user}/listens?count=25`);
 			down = false;
@@ -302,21 +309,28 @@ async function history(): Promise<RawTrack[]> {
 			down = true;
 			throw e;
 		}
-	});
-	const old = kept.get('history')?.good?.v as RawTrack[] | undefined;
-	if (!old) return next;
-	const got = await within(300, next);
-	return got === 'slow' ? old : got;
-}
+	}));
 
-/** Keeps an eye on what's playing even when nobody's on the site, so that plays.ts misses nothing. Returns a way to stop. */
+/**
+ * Keeps an eye on what's playing even when nobody's on the site, so that plays.ts misses nothing.
+ * It also gets every period's top lists ready ahead of time, covers and all, so no visitor has to wait for them.
+ * Returns a way to stop.
+ */
 export function watch() {
 	if (!listenbrainz) return () => {};
 	const timer = setInterval(async () => {
 		const now = await playingNow();
 		if (now) seen(now.got, now.track);
 	}, 4000);
-	return () => { clearInterval(timer); line.destroy(); };
+	let next: ReturnType<typeof setTimeout>;
+	let stopped = false;
+	const warm = async () => {
+		let waiting = false;
+		for (const range of ranges) waiting = (await top(range).catch(() => null))?.waiting || waiting;
+		if (!stopped) next = setTimeout(warm, waiting ? 60_000 : 10 * 60_000);
+	};
+	void warm();
+	return () => { stopped = true; clearInterval(timer); clearTimeout(next); line.destroy(); };
 }
 
 let last: string | undefined; // what was playing when the history was last fetched
@@ -359,9 +373,9 @@ export async function recent(): Promise<Recent> {
 	const tracks = await Promise.all(
 		shown.map(async (t): Promise<Track> => {
 			const m = t.track_metadata;
-			const small = find(m.mbid_mapping, 250);
-			// The song playing now is shown large. Its small cover is fetched too, ready for when it moves down the list.
-			const large = t.listened_at ? null : find(m.mbid_mapping, 500);
+			const small = find(m.mbid_mapping, 'small');
+			// The song playing now is shown large. Its small cover is for the homepage, and for when it moves down the list.
+			const large = t.listened_at ? null : find(m.mbid_mapping, 'large');
 			waiting ||= !!small?.waiting || !!large?.waiting;
 			const own = large?.src || small?.src;
 			const info = m.additional_info;
@@ -373,15 +387,15 @@ export async function recent(): Promise<Recent> {
 			const asked = complete && t.listened_at ? null : await within(complete ? 300 : 1500, apple({ artist: m.artist_name, lead: info?.release_artist_name || undefined, name: m.track_name, album: m.release_name }));
 			if (asked === 'slow') waiting = true;
 			const other = asked === 'slow' ? null : asked;
-			const theirs = own ? NONE : await art(other?.cover, t.listened_at ? 250 : 500);
-			if (!own && !t.listened_at && other) appleCover(other.cover); // the small one, for later
+			const theirs = own ? NONE : await art(other?.cover, t.listened_at ? 'small' : 'large');
+			const thumb = t.listened_at ? '' : small?.src || (!own && other && appleCover(other.cover, 'small').src);
 			const video = t.listened_at ? NONE : await moving(other?.url, 300);
 			waiting ||= theirs.waiting || video.waiting;
 			return {
 				name: m.track_name, artist: m.artist_name, at: t.listened_at ?? 0,
 				album: albumName(m.release_name, m.track_name),
 				length: Math.round(info?.duration_ms ? info.duration_ms / 1000 : (info?.duration ?? 0)),
-				cover: own || theirs.src, animated: video.src || undefined,
+				cover: own || theirs.src, thumb: thumb || undefined, animated: video.src || undefined,
 				url: (own && !video.src ? undefined : other?.url) ?? link('track', m.mbid_mapping?.recording_mbid),
 				genres: known.length ? known : (other?.genres ?? []), year: meta?.year || other?.year || 0
 			};
@@ -390,29 +404,36 @@ export async function recent(): Promise<Recent> {
 	return { tracks, source, waiting };
 }
 
+/** Details of the albums and songs in the top lists. */
+const describe = ([al, so]: any[]) => Promise.all([
+	details('release_group', ((al?.release_groups ?? []) as RawAlbum[]).map((a) => a.release_group_mbid)),
+	details('recording', ((so?.recordings ?? []) as RawSong[]).map((s) => s.recording_mbid))
+]);
+
 export async function top(range: Range): Promise<Top> {
 	// ListenBrainz only adds these up about once a day, so there's no use nagging it.
-	const [al, so, ar] = await keepSaved(`top\n${range}`, 3 * 3600, () =>
+	const key = `top\n${range}`;
+	const [al, so, ar] = await prompt(key, keepSaved(key, 3 * 3600, async () => {
 		// More songs than are shown, to add up the genres.
-		Promise.all([['release-groups', 5], ['recordings', 500], ['artists', 5]].map(([what, count]) => ask(`stats/user/${user}/${what}?range=${range}&count=${count}`)))
-	);
+		const lists = await Promise.all([['release-groups', 5], ['recordings', 500], ['artists', 5]].map(([what, count]) => ask(`stats/user/${user}/${what}?range=${range}&count=${count}`)));
+		await within(4000, describe(lists)); // so the last lists stay up until these are ready to show
+		return lists;
+	}));
 	const rawAlbums: RawAlbum[] = al?.release_groups ?? [];
 	const played: RawSong[] = so?.recordings ?? [];
 	let waiting = false;
-	const found = await within(4000, Promise.all([
-		details('release_group', rawAlbums.map((a) => a.release_group_mbid)),
-		details('recording', played.map((s) => s.recording_mbid))
-	]));
+	const found = await within(4000, describe([al, so]));
 	if (found === 'slow') waiting = true;
 	const [albumMetas, songMetas] = found === 'slow' ? [{}, {}] : found;
 
 	// The stored cover and MusicBrainz's genres, with Apple's for whichever is missing.
 	// The lists don't wait long for Apple: the page asks again shortly.
-	const extras = async (a: Art, size: 250 | 500, meta: Known | undefined, wanted: Wanted) => {
+	const extras = async (a: Art, size: Size, meta: Known | undefined, wanted: Wanted) => {
 		const own = find(a, size);
 		waiting ||= !!own?.waiting;
 		const known = genresOf(meta, wanted.artist);
-		const mine = { cover: own?.src ?? '', genres: known, year: meta?.year ?? 0 };
+		const large = size === 'large';
+		const mine = { cover: own?.src ?? '', thumb: (large && find(a, 'small')?.src) || undefined, genres: known, year: meta?.year ?? 0 };
 		// Albums always ask, in case their cover is animated.
 		if (own?.waiting || (own?.src && known.length && wanted.name)) return mine;
 		const other = await within(2000, apple(wanted));
@@ -422,18 +443,18 @@ export async function top(range: Range): Promise<Top> {
 		waiting ||= theirs.waiting || video.waiting;
 		return {
 			genres: known.length ? known : other.genres, year: mine.year || other.year,
-			cover: mine.cover || theirs.src, animated: video.src || undefined,
+			cover: mine.cover || theirs.src, thumb: mine.cover ? mine.thumb : (large && appleCover(other.cover, 'small').src) || undefined, animated: video.src || undefined,
 			...(mine.cover && !video.src ? {} : { url: other.url })
 		};
 	};
 	const [albums, songs] = await Promise.all([
 		Promise.all(rawAlbums.map(async (a) => ({
 			name: a.release_group_name, artist: a.artist_name, url: link('album', a.release_group_mbid), plays: a.listen_count,
-			...(await extras(a, 500, albumMetas[a.release_group_mbid ?? ''], { artist: a.artist_name, album: a.release_group_name }))
+			...(await extras(a, 'large', albumMetas[a.release_group_mbid ?? ''], { artist: a.artist_name, album: a.release_group_name }))
 		}))),
 		Promise.all(played.slice(0, 5).map(async (s) => ({
 			name: s.track_name, artist: s.artist_name, url: link('track', s.recording_mbid), plays: s.listen_count,
-			...(await extras(s, 250, songMetas[s.recording_mbid ?? ''], { artist: s.artist_name, name: s.track_name, album: s.release_name }))
+			...(await extras(s, 'small', songMetas[s.recording_mbid ?? ''], { artist: s.artist_name, name: s.track_name, album: s.release_name }))
 		})))
 	]);
 	// Each play counts once, towards the song's best fit. Songs with no known genre are left out.

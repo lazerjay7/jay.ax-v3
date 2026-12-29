@@ -9,7 +9,7 @@ import { DATA_DIR } from '$app/env/private';
 const DIR = join(DATA_DIR, 'covers');
 // `keep` is how many are stored before the oldest go.
 const KINDS = {
-	jpg: { type: 'image/jpeg', keep: 1000, biggest: 2_000_000 }, // roughly 50MB
+	jpg: { type: 'image/jpeg', keep: 1000, biggest: 2_000_000 }, // roughly 250MB
 	mp4: { type: 'video/mp4', keep: 100, biggest: 12_000_000 } // roughly 300MB
 };
 type Kind = keyof typeof KINDS;
@@ -58,8 +58,10 @@ async function prune(kind: Kind) {
 /** The site's own address for a picture or video, or '' with `waiting` while it downloads in the background. */
 export type Stored = { src: string; waiting: boolean };
 
+const nameOf = (url: string, kind: Kind) => `${createHash('sha256').update(url).digest('hex').slice(0, 32)}.${kind}`;
+
 function store(url: string, kind: Kind): Stored {
-	const file = `${createHash('sha256').update(url).digest('hex').slice(0, 32)}.${kind}`;
+	const file = nameOf(url, kind);
 	if (existsSync(join(DIR, file))) return { src: `/covers/${file}`, waiting: false };
 	// Leave a cover that didn't work alone for an hour, to think about what it's done.
 	if (Date.now() - (failed.get(file) ?? 0) < 3600_000) return { src: '', waiting: false };
@@ -69,16 +71,36 @@ function store(url: string, kind: Kind): Stored {
 	return { src: '', waiting: true };
 }
 
-/** A cover from the Cover Art Archive. */
-export const cover = (release: string, id: number, size: 250 | 500) =>
-	store(`https://coverartarchive.org/release/${encodeURIComponent(release)}/${Number(id)}-${size}.jpg`, 'jpg');
-
-/** A cover from Apple's search, or an animated one from animated.ts. Other addresses are ignored. */
-export function appleCover(url: string, kind: Kind = 'jpg'): Stored {
-	const from = URL.canParse(url) ? new URL(url) : null;
-	const known = from?.protocol === 'https:' && (from.hostname.endsWith('.mzstatic.com') || from.hostname === 'mvod.itunes.apple.com');
-	return known ? store(url, kind) : { src: '', waiting: false };
+/** The first of these that works, best first. While it downloads, a lesser one that's already stored will do. */
+function best([first, ...rest]: string[]): Stored {
+	const got = store(first, 'jpg');
+	if (got.src || !rest.length) return got;
+	if (!got.waiting) return best(rest);
+	const have = rest.map((url) => nameOf(url, 'jpg')).find((file) => existsSync(join(DIR, file)));
+	return { src: have ? `/covers/${have}` : '', waiting: true };
 }
+
+/** Large covers are for the song playing now and the top albums. Small ones are for lists, and still sharper than a screen can show there. */
+export type Size = 'small' | 'large';
+
+/** A cover from the Cover Art Archive. */
+export const cover = (release: string, id: number, size: Size) =>
+	best((size === 'large' ? [1200, 500] : [500, 250]).map((n) => `https://coverartarchive.org/release/${encodeURIComponent(release)}/${Number(id)}-${n}.jpg`));
+
+function fromApple(url: string) {
+	const from = URL.canParse(url) ? new URL(url) : null;
+	return from?.protocol === 'https:' && (from.hostname.endsWith('.mzstatic.com') || from.hostname === 'mvod.itunes.apple.com');
+}
+
+/**
+ * A cover from Apple's search. It only lists tiny pictures, 100 pixels wide, but the same address has bigger ones.
+ * The tiny one is never stored. Addresses that aren't Apple's are ignored.
+ */
+export const appleCover = (url: string, size: Size): Stored =>
+	fromApple(url) ? best((size === 'large' ? [1200, 600] : [600]).map((n) => url.replace('100x100', `${n}x${n}`))) : { src: '', waiting: false };
+
+/** An animated cover, from animated.ts. */
+export const appleVideo = (url: string): Stored => (fromApple(url) ? store(url, 'mp4') : { src: '', waiting: false });
 
 /** Every stored cover of one kind, newest first, for the admin page. */
 export async function all(kind: Kind) {

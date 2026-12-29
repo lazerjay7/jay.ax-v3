@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Animated from './Animated.svelte';
+	import Cover from './Cover.svelte';
 	import { ago, Listening } from './listening.svelte.ts';
 	import type { Album, Artist, Genre, Range, Song, Source, Top } from './music.ts';
 	import Slashes from './Slashes.svelte';
@@ -38,20 +39,43 @@
 	const about = (x: { genres: string[]; year: number }) => [x.genres[0], x.year || ''].filter(Boolean).join(', ');
 	const length = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
 
+	// Each period is kept once it's loaded, so going back to one shows it straight away.
+	const lists = new Map<Range, { data: Top; at: number }>();
+	const FRESH = 5 * 60_000;
+
+	async function get(id: Range, signal?: AbortSignal) {
+		const limit = AbortSignal.timeout(30000);
+		const res = await fetch(`/api/music?top=${id}`, { signal: signal ? AbortSignal.any([signal, limit]) : limit });
+		if (!res.ok) throw new Error(`${res.status}`);
+		const data: Top = await res.json();
+		lists.set(id, { data, at: Date.now() });
+		return data;
+	}
+	const show = (data: Top) => { ({ albums, songs, artists, genres } = data); status = 'done'; };
+
+	/** Loads the periods that aren't showing, ready for when they're picked. */
+	async function others() {
+		for (const { id } of periods) if (!gone && !lists.has(id)) await get(id).catch(() => null);
+	}
+	/** Reaching for the buttons is a good sign that the other covers are wanted next. */
+	const reach = () => {
+		for (const { data } of lists.values()) for (const a of data.albums) if (a.cover) new Image().src = a.thumb ?? a.cover;
+	};
+
 	// Covers the site hasn't stored yet arrive a little later, so ask again a few times.
 	async function top(id: Range, tries = 12) {
 		clearTimeout(again);
 		asking?.abort();
 		const { signal } = (asking = new AbortController());
-		if (period !== id) status = 'loading';
+		const had = lists.get(id);
+		if (had) show(had.data);
+		else if (period !== id) status = 'loading';
 		period = id;
+		if (had && !had.data.waiting && Date.now() - had.at < FRESH) return;
 		let wait = 0;
 		try {
-			const res = await fetch(`/api/music?top=${id}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
-			if (!res.ok) throw new Error(`${res.status}`);
-			const data: Top = await res.json();
-			({ albums, songs, artists, genres } = data);
-			status = 'done';
+			const data = await get(id, signal);
+			show(data);
 			if (data.waiting) wait = 3000;
 		} catch {
 			if (signal.aborted) return; // a newer choice is loading, or the page was left
@@ -61,7 +85,7 @@
 		if (wait && tries && !gone) again = setTimeout(() => top(id, tries - 1), wait);
 	}
 	onMount(() => {
-		top(period);
+		void top(period).then(others);
 		const stop = listening.start();
 		return () => { gone = true; asking?.abort(); clearTimeout(again); stop(); };
 	});
@@ -69,7 +93,7 @@
 
 {#if song}
 	<div class="latest">
-		<span class="art">{#if song.cover}<img src={song.cover} alt="" />{/if}{#if song.animated}{#key song.animated}<Animated src={song.animated} />{/key}{/if}</span>
+		<span class="art">{#if song.cover}{#key song.cover}<Cover src={song.cover} thumb={song.thumb} />{/key}{/if}{#if song.animated}{#key song.animated}<Animated src={song.animated} />{/key}{/if}</span>
 		<div>
 			<p>Playing now {#key song.name}<Slashes />{/key}</p>
 			<h2><a href={song.url}>{song.name}</a></h2>
@@ -105,7 +129,7 @@
 
 <div class="head">
 	<h2>Most played</h2>
-	<div class="periods" role="group" aria-label="Time period">
+	<div class="periods" role="group" aria-label="Time period" onpointerenter={reach} onfocusin={reach}>
 		{#each periods as p}<button aria-pressed={period === p.id} onclick={() => top(p.id)}>{p.label}</button>{/each}
 	</div>
 </div>
@@ -118,7 +142,7 @@
 		{#if status === 'done'}
 			{#each albums as a, i}
 				<a href={a.url} onpointerenter={() => (pointed = i)} onpointerleave={() => (pointed = -1)} onfocus={() => (pointed = i)} onblur={() => (pointed = -1)}>
-					<span class="art">{#if a.cover}<img src={a.cover} alt="" loading="lazy" />{/if}{#if a.animated && pointed === i}<Animated src={a.animated} />{/if}</span>
+					<span class="art">{#if a.cover}{#key a.cover}<Cover src={a.cover} thumb={a.thumb} />{/key}{/if}{#if a.animated && pointed === i}<Animated src={a.animated} />{/if}</span>
 					<strong>{a.name}</strong><span>{a.artist}</span>{#if about(a)}<span>{about(a)}</span>{/if}<span>{plays(a.plays)}</span>
 				</a>
 			{:else}<p class="none">No top albums{artists.length || songs.length ? '' : ', songs or artists'} for this period yet. ListenBrainz updates these daily.</p>{/each}
