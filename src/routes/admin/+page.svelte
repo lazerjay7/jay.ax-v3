@@ -17,6 +17,7 @@
 <main id="main" class="arrive" tabindex="-1">
 	<h1>admin</h1>
 	<dl>
+		<div><dt>containers, sites, deploys</dt><dd><a href="/admin/server">server</a></dd></div>
 		<div><dt>songs in full history</dt><dd>{data.listens.toLocaleString('en-GB')}</dd></div>
 		<div><dt>guestbook.db</dt><dd>{kb(data.files.guestbook)}</dd></div>
 		<div><dt>music.db</dt><dd>{kb(data.files.music)}</dd></div>

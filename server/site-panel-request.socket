@@ -1,0 +1,13 @@
+[Unit]
+Description=Where the admin page asks for a site to be deployed
+
+[Socket]
+ListenStream=/var/lib/site-panel/public/deploy.sock
+Accept=yes
+SocketMode=0660
+# The website runs as user 1000 in its container, which is ubuntu out here.
+SocketGroup=ubuntu
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

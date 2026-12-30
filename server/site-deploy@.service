@@ -1,0 +1,14 @@
+[Unit]
+Description=Deploys %i from the admin page
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+# The update scripts use sudo, so this can't be restricted like the others.
+User=ubuntu
+ExecStart=/usr/local/lib/site-panel/deploy.py %i
+# Runs however it ended, even if it had to be stopped.
+ExecStopPost=/bin/sh -c 'echo "@finished $$EXIT_STATUS"'
+StandardOutput=append:/var/lib/site-panel/public/deploy-%i.log
+StandardError=append:/var/lib/site-panel/public/deploy-%i.log
+TimeoutStartSec=20min

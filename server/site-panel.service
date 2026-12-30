@@ -1,0 +1,25 @@
+[Unit]
+Description=Writes the server's status for the admin page
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/lib/site-panel/collect.py
+Restart=always
+RestartSec=10
+Nice=10
+MemoryMax=256M
+# It has to be root to use Docker, but it only needs to write in one place.
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/site-panel
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+NoNewPrivileges=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=Answers a request to deploy a site
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/lib/site-panel/request.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=20
+RuntimeMaxSec=20
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/site-panel /run
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
