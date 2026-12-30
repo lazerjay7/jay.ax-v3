@@ -3,7 +3,7 @@
 	import Page from '#lib/Page.svelte';
 
 	// Change this whenever the policy changes. It has to match what the site really does.
-	const updated = { iso: '2026-12-25', text: '25 December 2026' };
+	const updated = { iso: '2026-12-30', text: '30 December 2026' };
 </script>
 
 <Page title="privacy" path="/privacy" about="What jay.ax stores about visitors, why, and how to get it deleted.">
@@ -24,7 +24,7 @@
 			<li>the name, message and drawing you chose to add</li>
 			<li>when you signed, and whether I've approved it</li>
 		</ul>
-		<p>Once I approve it, your name, message and drawing are public. Your Discord ID and the date aren't shown to anyone but me. Please don't put anything private in your signature.</p>
+		<p>Once I approve it, your name, message and drawing are public. Your Discord ID and the date aren't shown to anyone but me and anyone helping me run the site. Please don't put anything private in your signature.</p>
 		<p>UK law asks for a legal reason to hold this. Mine is "legitimate interests": running a guestbook that people choose to sign, without spam. You never have to sign, and the rest of the site works without it. Nothing is decided about you automatically.</p>
 
 		<h2>What's kept in your browser</h2>
