@@ -354,7 +354,9 @@ const pace = (playing: boolean) => (playing ? 7 : Date.now() - heard < 60_000 ? 
 const playingNow = () =>
 	keep('playing', ({ track }) => pace(!!track), async () => {
 		const answer = await ask(`${mine}playing-now`);
-		const track: RawTrack | undefined = answer?.listens?.[0];
+		const first = answer?.listens?.[0];
+		const m = first?.track_metadata;
+		const track: RawTrack | undefined = typeof m?.track_name === 'string' && typeof m.artist_name === 'string' ? first : undefined;
 		if (track) heard = Date.now();
 		return { got: (answer?.got as number) ?? Date.now(), track }; // a borrowed one says how old it is
 	}).catch(() => null);
@@ -409,9 +411,11 @@ const sync = () =>
  */
 export function watch() {
 	if (!listenbrainz) return () => {};
-	const timer = setInterval(async () => {
-		const now = await playingNow();
-		if (now) seen(now.got, now.track);
+	const timer = setInterval(() => {
+		// Nothing waits for this, so an error that isn't caught here would take the whole site down.
+		playingNow()
+			.then((now) => { if (now) seen(now.got, now.track); })
+			.catch((e) => console.warn("[music] couldn't note what's playing:", e instanceof Error ? e.message : e));
 	}, 4000);
 	let next: ReturnType<typeof setTimeout>;
 	let stopped = false;

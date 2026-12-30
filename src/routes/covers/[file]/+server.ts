@@ -15,14 +15,14 @@ export const GET: RequestHandler = async ({ params, request }) => {
 		return start > end ? null : { start, end };
 	});
 	if (!found) error(404, 'Not found');
-	const { data, part, size, type } = found;
+	const { body, part, size, type } = found;
 	if (!part) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
-	return new Response(data, {
+	return new Response(request.method === 'HEAD' ? null : body(), {
 		status: partial ? 206 : 200,
 		headers: {
 			// The name is made from the picture's address, so it never changes.
 			'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff',
-			'accept-ranges': 'bytes', 'content-length': String(data.length),
+			'accept-ranges': 'bytes', 'content-length': String(part.end - part.start + 1),
 			...(partial ? { 'content-range': `bytes ${part.start}-${part.end}/${size}` } : {})
 		}
 	});

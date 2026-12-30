@@ -111,7 +111,8 @@ function follow() {
 			current = null;
 			guilds.clear();
 			session = d.session_id;
-			resumeUrl = d.resume_gateway_url;
+			// Never keep an address that can't be used.
+			resumeUrl = /^wss:\/\/[\w.-]+\.discord\.gg\/?$/.test(d.resume_gateway_url) ? d.resume_gateway_url.replace(/\/$/, '') : GATEWAY;
 			log(`connected as ${d.user.username}`);
 			hint = setTimeout(() => current || log(`can't see user ${discord.id}: add the bot to a server they are in`), 15000);
 		} else if (type === 'RESUMED') {
@@ -133,36 +134,52 @@ function follow() {
 		}
 	}
 
+	function receive(data: unknown) {
+		const { op, d, s, t } = JSON.parse(String(data));
+		if (s) seq = s;
+		if (op === 0) dispatch(t, d);
+		else if (op === 1) send(1, seq);
+		else if (op === 7) lost(0);
+		else if (op === 9) {
+			// A refused resume should log in afresh soon, however long the outage was.
+			if (!d) {
+				if (session) wait = 1000;
+				session = '';
+			}
+			lost(0);
+		} else if (op === 10) {
+			const every: number = d.heartbeat_interval; // first, so that if it's missing the wait for a hello carries on
+			greeted = true;
+			clearTimeout(beat);
+			beat = setTimeout(() => heartbeat(every), every * Math.random());
+			if (session) send(6, { token: DISCORD_BOT_TOKEN, session_id: session, seq });
+			else {
+				seq = null;
+				send(2, { token: DISCORD_BOT_TOKEN, intents: INTENTS, properties: { os: process.platform, browser: 'jay.ax', device: 'jay.ax' } });
+			}
+		} else if (op === 11) acked = true;
+	}
+
 	function connect() {
-		const ws = new WebSocket(`${session ? resumeUrl : GATEWAY}/?v=10&encoding=json`);
+		let ws: WebSocket;
+		try {
+			ws = new WebSocket(`${session ? resumeUrl : GATEWAY}/?v=10&encoding=json`);
+		} catch {
+			session = ''; // a bad address for resuming, so start again at the main one
+			return lost(0);
+		}
 		socket = ws;
 		acked = true;
 		greeted = false;
 		beat = setTimeout(() => lost(0), 20000); // no hello
 		ws.onmessage = ({ data }) => {
 			if (ws !== socket) return;
-			const { op, d, s, t } = JSON.parse(String(data));
-			if (s) seq = s;
-			if (op === 0) dispatch(t, d);
-			else if (op === 1) send(1, seq);
-			else if (op === 7) lost(0);
-			else if (op === 9) {
-				// A refused resume should log in afresh soon, however long the outage was.
-				if (!d) {
-					if (session) wait = 1000;
-					session = '';
-				}
-				lost(0);
-			} else if (op === 10) {
-				greeted = true;
-				clearTimeout(beat);
-				beat = setTimeout(() => heartbeat(d.heartbeat_interval), d.heartbeat_interval * Math.random());
-				if (session) send(6, { token: DISCORD_BOT_TOKEN, session_id: session, seq });
-				else {
-					seq = null;
-					send(2, { token: DISCORD_BOT_TOKEN, intents: INTENTS, properties: { os: process.platform, browser: 'jay.ax', device: 'jay.ax' } });
-				}
-			} else if (op === 11) acked = true;
+			// Nothing else would catch an error in here, and it would take the whole site down with it.
+			try {
+				receive(data);
+			} catch (e) {
+				log(`ignored a message it couldn't handle: ${e instanceof Error ? e.message : e}`);
+			}
 		};
 		ws.onclose = ({ code }) => { if (ws === socket) lost(code); };
 	}

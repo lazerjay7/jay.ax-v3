@@ -16,7 +16,14 @@ The website gets one folder, which it can't write to. It can read the files, and
 - `request.py` only takes names. No commands, branches, paths or options.
 - Leave out containers' environment variables and whole command lines, as they can have passwords in.
 - Only the real site gets the folder. The test site runs code that hasn't been checked yet.
-- Deploying the site doesn't update what's in here, so a change to the repo can't change what runs as root.
+- Deploying the site doesn't update what's in here, so a change to the repo can't change these scripts. That's all it promises: see below.
+
+## The branch is the root password
+
+A deploy builds and starts whatever is on the branch, and `compose.yaml` and the `Dockerfile` are on it too. A commit that adds `privileged: true` or mounts `/` has full control of the server once it's deployed, without touching anything in this folder. So whoever can push to a deployed branch can take over the server.
+
+- Protect `main` on GitHub, use two-factor login, and read changes to the Docker files before merging them.
+- Have the update scripts refuse a changed Docker setup unless someone's at a terminal: step 5 below.
 
 ## Installing it
 
@@ -35,6 +42,18 @@ The website gets one folder, which it can't write to. It can read the files, and
    ```sh
    git -C "$CACHE" log -1 --format="%H%x09$(date -Iseconds)%x09%s" FETCH_HEAD >"$HOME/.cache/jayax-deployed"
    ```
+
+5. Have each update script check for changes to the Docker setup, after it fetches and before it changes or builds anything. The button has no terminal, so it stops there. It also stops if it can't tell what's live, so do step 4 first:
+
+   ```sh
+   live=$(cut -f1 "$HOME/.cache/jayax-deployed" 2>/dev/null || true)
+   if [ ! -t 0 ] && ! git -C "$CACHE" diff --quiet "${live:-unknown}" FETCH_HEAD -- Dockerfile .dockerignore 'compose*' 'docker-compose*'; then
+     echo "✗ The Docker setup has changed, or it can't tell. Read the changes, then deploy from a terminal."
+     exit 1
+   fi
+   ```
+
+   `$CACHE` needs the live commit in it as well as the newest one, so a clone with a depth of 1 won't do.
 
 If a deploy breaks the website, this page goes with it. The update scripts still work from a terminal.
 

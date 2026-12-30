@@ -1,9 +1,10 @@
 // Album covers from the Cover Art Archive (slow at times) and Apple, and Apple's animated ones, kept on disk in DATA_DIR/covers.
 // Nothing here takes an address from a visitor: only covers for the owner's own music are fetched.
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, open, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { DATA_DIR } from '$app/env/private';
 
 const DIR = join(DATA_DIR, 'covers');
@@ -109,18 +110,15 @@ export async function all(kind: Kind) {
 	return found.filter((f) => f !== null).sort((a, b) => b.at - a.at);
 }
 
-/** A stored file. `pick` chooses which bytes, from its size, or null for none of them. */
+/**
+ * A stored file. `pick` chooses which bytes, from its size, or null for none of them. `body` opens the file and sends it a
+ * piece at a time, so a slow visitor doesn't keep all of it in memory. Only call it if it's going to be sent.
+ */
 export async function read(name: string, pick: (size: number) => { start: number; end: number } | null) {
 	const kind = /^[0-9a-f]{32}\.(jpg|mp4)$/.exec(name)?.[1] as Kind | undefined;
-	const file = kind && (await open(join(DIR, name)).catch(() => null));
-	if (!file) return null;
-	try {
-		const { size } = await file.stat();
-		const part = pick(size);
-		const data = new Uint8Array(part ? part.end - part.start + 1 : 0);
-		if (part) await file.read(data, 0, data.length, part.start);
-		return { data, part, size, type: KINDS[kind].type };
-	} finally {
-		await file.close();
-	}
+	const info = kind && (await stat(join(DIR, name)).catch(() => null));
+	if (!info?.isFile()) return null;
+	const part = pick(info.size);
+	const body = () => Readable.toWeb(createReadStream(join(DIR, name), part ?? {})) as ReadableStream<Uint8Array<ArrayBuffer>>;
+	return { body, part, size: info.size, type: KINDS[kind!].type };
 }
