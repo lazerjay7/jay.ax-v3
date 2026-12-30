@@ -1,4 +1,5 @@
 /** What /api/music sends the page. */
+// The last 7, 30 and 365 days.
 export const ranges = ['this_week', 'this_month', 'this_year'] as const;
 export type Range = (typeof ranges)[number];
 

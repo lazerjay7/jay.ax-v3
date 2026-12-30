@@ -1,6 +1,6 @@
 // What ListenBrainz and Apple said about music, kept on disk so that restarts and updates don't mean asking it all again.
 // Only text is kept: names, links, genres and years. Pictures are in covers.ts.
-// Everything here can be fetched again, except the site's own list of plays (plays.ts).
+// Everything here can be fetched again, except the site's own list of plays (plays.ts). listens.ts keeps its table in here too.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,7 +15,7 @@ type Saved<T> = { value: T | null; at: number };
 
 let db: DatabaseSync | undefined;
 
-function open() {
+export function open() {
 	if (db) return db;
 	mkdirSync(DATA_DIR, { recursive: true });
 	const opened = new DatabaseSync(join(DATA_DIR, 'music.db'));
@@ -27,7 +27,7 @@ function open() {
 }
 
 // The disk only saves time, so if it isn't working the music still shows.
-function attempt(what: () => void) {
+export function attempt(what: () => void) {
 	try {
 		what();
 	} catch (e) {

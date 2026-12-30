@@ -1,21 +1,23 @@
 // The owner's listening, from ListenBrainz: https://listenbrainz.readthedocs.io/en/latest/users/api/
 // Answers are shared between visitors, so a busy day here doesn't mean a busy day there.
 import { Agent, request } from 'node:https';
+import { changelog } from '#lib/changelog.ts';
 import { listenbrainz } from '#lib/content.ts';
 import { ranges, type Range, type Recent, type Source, type Top, type Track } from '#lib/music.ts';
 import { animated } from './animated.ts';
 import { appleCover, appleVideo, cover, type Size, type Stored } from './covers.ts';
 import { fromApple, genres, year, type Meta } from './genres.ts';
+import { add, count, newest, type Listen } from './listens.ts';
 import { fresh, read, save, stored } from './lookups.ts';
 import { behind, merge, seen } from './plays.ts';
 
 type Art = { caa_id?: number | null; caa_release_mbid?: string | null };
-type RawAlbum = Art & { release_group_name: string; release_group_mbid?: string | null; artist_name: string; listen_count: number };
-type RawSong = Art & { track_name: string; artist_name: string; release_name?: string | null; recording_mbid?: string | null; listen_count: number };
-type RawArtist = { artist_name: string; artist_mbid?: string | null; listen_count: number };
+export type RawAlbum = Art & { release_group_name: string; release_group_mbid?: string | null; artist_name: string; listen_count: number };
+export type RawSong = Art & { track_name: string; artist_name: string; release_name?: string | null; recording_mbid?: string | null; listen_count: number };
+export type RawArtist = { artist_name: string; artist_mbid?: string | null; listen_count: number };
 export type RawTrack = {
 	listened_at?: number;
-	track_metadata: { track_name: string; artist_name: string; release_name?: string; additional_info?: { release_artist_name?: string; duration_ms?: number; duration?: number }; mbid_mapping?: (Art & { recording_mbid?: string }) | null };
+	track_metadata: { track_name: string; artist_name: string; release_name?: string; additional_info?: { release_artist_name?: string; duration_ms?: number; duration?: number }; mbid_mapping?: (Art & { recording_mbid?: string; release_group_mbid?: string; artists?: { artist_credit_name: string; artist_mbid?: string }[] }) | null };
 };
 type Song = { artistId?: number; artistName: string; trackName?: string; collectionName?: string; collectionArtistName?: string; artistViewUrl?: string; artworkUrl100?: string; trackViewUrl?: string; collectionViewUrl?: string; primaryGenreName?: string; releaseDate?: string };
 
@@ -78,13 +80,16 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const line = new Agent({ keepAlive: true, maxSockets: 1, autoSelectFamilyAttemptTimeout: 2000 });
 const CONNECT = 12_000;
 const ANSWER = 3000;
+// ListenBrainz can block anyone who doesn't say how to reach them.
+const AGENT = `jay.ax-music/${changelog[0].version} ( https://jay.ax )`;
+const open = new WeakSet<object>(); // connections that are ready to use
 
 function send(path: string, body?: unknown) {
-	return new Promise<{ status: number; wait: number; text: string }>((done, fail) => {
+	return new Promise<{ status: number; wait: number; json: boolean; text: string }>((done, fail) => {
 		const data = body ? JSON.stringify(body) : undefined;
 		const req = request(`https://api.listenbrainz.org/1/${path}`, {
 			agent: line, method: data ? 'POST' : 'GET',
-			headers: { 'user-agent': 'personal-site-music/1.0', ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) }
+			headers: { 'user-agent': AGENT, ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) }
 		});
 		let timer: ReturnType<typeof setTimeout>;
 		const limit = (ms: number) => {
@@ -93,29 +98,59 @@ function send(path: string, body?: unknown) {
 		};
 		// Waiting for a turn doesn't count, and connecting gets longer than answering does.
 		req.on('socket', (socket) => {
-			if (req.reusedSocket) return limit(ANSWER);
+			// `req.reusedSocket` isn't set on a request that waited for its turn, only on one that found the connection free.
+			if (open.has(socket)) return limit(ANSWER);
 			limit(CONNECT);
-			socket.once('secureConnect', () => limit(ANSWER));
+			socket.once('secureConnect', () => {
+				open.add(socket);
+				limit(ANSWER);
+			});
 		});
 		req.on('close', () => clearTimeout(timer));
 		req.on('error', fail);
 		req.on('response', (res) => {
 			let text = '';
 			res.setEncoding('utf8').on('data', (part) => (text += part)).on('error', fail);
-			res.on('end', () => done({ status: res.statusCode ?? 0, wait: Number(res.headers['x-ratelimit-reset-in']) || 5, text }));
+			res.on('end', () => done({ status: res.statusCode ?? 0, wait: Number(res.headers['x-ratelimit-reset-in']) || 5, json: !!res.headers['content-type']?.includes('json'), text }));
 		});
 		req.end(data);
 	});
 }
 
+// ListenBrainz allows one request a second: https://listenbrainz.readthedocs.io/en/latest/users/api/#rate-limiting
+let free = 0; // when the next one can go
+async function turn() {
+	const at = Math.max(Date.now(), free);
+	free = at + 1000;
+	await sleep(at - Date.now());
+}
+
+// When it takes the server for a scraper, it answers with a "Verifying your browser" page, as a 200. Asking more only makes that
+// look right, so everything stops for 2 minutes, then twice as long each time it's still there, up to an hour.
+const REFUSED = 2 * 60_000;
+let refused = { until: 0, wait: REFUSED };
+
 // ListenBrainz sometimes leaves a request on read, then answers the next one at once.
-// So a silent one is retried straight away, but an error or "too many requests" gets some room first.
+// So a silent one is retried on the next turn, but an error or "too many requests" gets some room first.
 async function ask(path: string, body?: unknown) {
-	const start = Date.now();
+	let start = 0;
 	for (let left = 3; ; left--) {
 		let pause = 0;
+		if (Date.now() >= refused.until) await turn();
+		if (Date.now() < refused.until) throw new Error('ListenBrainz is refusing this server for now');
+		start ||= Date.now();
 		try {
-			const { status, wait, text } = await send(path, body);
+			const { status, wait, json, text } = await send(path, body);
+			if (status === 200 && !json) {
+				left = 0;
+				// Any others already on their way don't count as asking again.
+				if (Date.now() >= refused.until) {
+					refused = { until: Date.now() + refused.wait, wait: Math.min(refused.wait * 2, 3600_000) };
+					console.warn(`[music] ListenBrainz wants to verify a browser, so it's left alone until ${new Date(refused.until).toISOString()}`);
+				}
+				throw new Error('ListenBrainz wants to verify a browser');
+			}
+			if (status < 300) refused.wait = REFUSED;
 			if (status === 204) return null; // nothing worked out for this period yet
 			if (status >= 200 && status < 300) {
 				const answer = JSON.parse(text);
@@ -319,14 +354,41 @@ let down = false; // whether the last try at the history failed
 const history = () =>
 	prompt('history', keepSaved('history', 60, async (): Promise<RawTrack[]> => {
 		try {
-			const answer = await ask(`user/${user}/listens?count=25`);
+			const listens: Listen[] = (await ask(`user/${user}/listens?count=25`))?.listens ?? [];
 			down = false;
-			return answer?.listens ?? [];
+			// Some of these never showed as playing, so this is the first the site hears of them. Only once it has all the older
+			// ones, though: `sync` starts from the newest it finds.
+			if (kept.get('listens')?.good) add(listens);
+			return listens;
 		} catch (e) {
 			down = true;
 			throw e;
 		}
 	}));
+
+const PAGE = 200; // more than this can take too long to arrive
+const PAGES = 200;
+let dug = 0; // when it last went back a whole month
+
+/**
+ * Brings the site's own copy of the listens up to date. The first time, it goes back through all of them, up to 40,000.
+ * After that it only needs the last few days, because they can be logged late or changed. Once a day it's the last month, for
+ * a phone that's been offline for a while.
+ */
+const sync = () =>
+	keep('listens', 1800, async () => {
+		const deep = Date.now() - dug > 86400_000;
+		const from = newest() - (deep ? 30 : 3) * 86400;
+		const got: Listen[] = [];
+		for (let page = 0; page < PAGES; page++) {
+			const before = got.at(-1)?.listened_at;
+			const { listens = [] }: { listens?: Listen[] } = (await ask(`user/${user}/listens?count=${PAGE}${before ? `&max_ts=${before + 1}` : ''}`)) ?? {};
+			got.push(...listens); // the last one comes round again, along with any others from that second
+			if (listens.length < PAGE || listens.at(-1)!.listened_at < from) break;
+		}
+		add(got); // all at once, because stopping halfway would leave a gap that never gets filled
+		if (deep) dug = Date.now();
+	});
 
 /**
  * Keeps an eye on what's playing even when nobody's on the site, so that plays.ts misses nothing.
@@ -343,6 +405,7 @@ export function watch() {
 	let stopped = false;
 	const warm = async () => {
 		let waiting = false;
+		await sync().catch((e) => console.warn("[music] couldn't update the listens:", e.message));
 		for (const range of ranges) waiting = (await top(range).catch(() => null))?.waiting || waiting;
 		if (!stopped) next = setTimeout(warm, waiting ? 60_000 : 10 * 60_000);
 	};
@@ -420,27 +483,25 @@ export async function recent(): Promise<Recent> {
 	return { tracks, source, waiting };
 }
 
-/** Details of the albums and songs in the top lists. */
-const describe = ([al, so]: any[]) => Promise.all([
-	details('release_group', ((al?.release_groups ?? []) as RawAlbum[]).map((a) => a.release_group_mbid)),
-	details('recording', ((so?.recordings ?? []) as RawSong[]).map((s) => s.recording_mbid))
-]);
+/** A period's top lists, and MusicBrainz's details of what's in them. */
+const listed = (range: Range) =>
+	prompt(`top\n${range}`, keep(`top\n${range}`, ({ waiting }) => (waiting ? 2 : 60), async () => {
+		// If ListenBrainz is slow or down, what's here already still counts. The very first time that's nothing.
+		const synced = await within(4000, sync().catch((e: Error) => e));
+		const lists = count(range);
+		if (synced instanceof Error && !lists.songs.length) throw synced;
+		// The last lists stay up until these are ready to show.
+		const metas = await within(4000, Promise.all([
+			details('release_group', lists.albums.map((a) => a.release_group_mbid)),
+			details('recording', lists.songs.map((s) => s.recording_mbid))
+		]));
+		const none: Record<string, Known> = {};
+		return { ...lists, metas: metas === 'slow' ? [none, none] : metas, waiting: synced === 'slow' || metas === 'slow' };
+	}));
 
 export async function top(range: Range): Promise<Top> {
-	// ListenBrainz only adds these up about once a day, so there's no use nagging it.
-	const key = `top\n${range}`;
-	const [al, so, ar] = await prompt(key, keepSaved(key, 3 * 3600, async () => {
-		// More songs than are shown, to add up the genres.
-		const lists = await Promise.all([['release-groups', 5], ['recordings', 500], ['artists', 5]].map(([what, count]) => ask(`stats/user/${user}/${what}?range=${range}&count=${count}`)));
-		await within(4000, describe(lists)); // so the last lists stay up until these are ready to show
-		return lists;
-	}));
-	const rawAlbums: RawAlbum[] = al?.release_groups ?? [];
-	const played: RawSong[] = so?.recordings ?? [];
-	let waiting = false;
-	const found = await within(4000, describe([al, so]));
-	if (found === 'slow') waiting = true;
-	const [albumMetas, songMetas] = found === 'slow' ? [{}, {}] : found;
+	const { albums: rawAlbums, songs: played, artists: rawArtists, metas: [albumMetas, songMetas], waiting: unfinished } = await listed(range);
+	let waiting = unfinished;
 
 	// The stored cover and MusicBrainz's genres, with Apple's for whichever is missing.
 	// The lists don't wait long for Apple: the page asks again shortly.
@@ -477,7 +538,7 @@ export async function top(range: Range): Promise<Top> {
 		if (name) totals.set(name, (totals.get(name) ?? 0) + s.listen_count);
 	});
 	const topGenres = [...totals].map(([name, plays]) => ({ name, plays })).sort((a, b) => b.plays - a.plays).slice(0, 5);
-	const artists = await Promise.all(((ar?.artists ?? []) as RawArtist[]).map(async (a) => {
+	const artists = await Promise.all(rawArtists.map(async (a) => {
 		const page = await within(2000, appleArtist(a.artist_name, played));
 		if (page === 'slow') waiting = true;
 		return { name: a.artist_name, url: (page !== 'slow' && page) || link('artist', a.artist_mbid), plays: a.listen_count };
