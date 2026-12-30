@@ -9,6 +9,8 @@ export const variables = defineEnvVars({
 	DISCORD_CLIENT_SECRET: { schema: optional },
 	DISCORD_BOT_TOKEN: { schema: optional },
 	SESSION_SECRET: { schema: optional },
+	// Discord ids of anyone else who can use the admin pages, separated by commas. The owner always can.
+	ADMIN_IDS: { schema: (v: string | undefined) => (v ?? '').split(/[\s,]+/).filter((id) => /^\d{17,20}$/.test(id)) },
 	BIRTHDAY: { schema: (v: string | undefined) => (/^\d{4}-\d\d-\d\d$/.test(v ?? '') ? v! : '2000-01-01') },
 	// Labels the test site. Fixed when the site is built, so nothing can switch it on afterwards.
 	BETA: { public: true, static: true, schema: (v: string | undefined) => v === '1' },

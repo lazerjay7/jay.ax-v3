@@ -69,6 +69,7 @@ Copy `.env.example` to `.env` and fill in what you need. Obviously, if you're cl
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Guestbook login |
 | `DISCORD_BOT_TOKEN` | Discord status |
 | `SESSION_SECRET` | Signs login cookies. At least 32 characters, or signing in stays off. Make one with `openssl rand -hex 32` |
+| `ADMIN_IDS` | Discord IDs of anyone else who can use `/admin`, separated by commas. They can do everything there, including deploying. Set it on a test copy too |
 | `BIRTHDAY` | Works out the age on the homepage, as `2000-12-31`. Docker needs it |
 | `SITE_HOST` | The address used for Discord login, set by Docker. Defaults to `jay.ax` |
 | `LISTEN` | Where Docker listens. Defaults to `172.17.0.1:8090`. Always include an address: a port on its own opens the site to the internet |

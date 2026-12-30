@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { error, redirect, type Cookies } from '@sveltejs/kit';
-import { DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET } from '$app/env/private';
+import { ADMIN_IDS, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET } from '$app/env/private';
 import { BETA } from '$app/env/public';
 import { discord } from '#lib/content.ts';
 
@@ -16,7 +16,8 @@ export function warn() {
 	if (SESSION_SECRET && SESSION_SECRET.length < 32) console.log('[guestbook] SESSION_SECRET is under 32 characters, so signing in is off');
 }
 
-export const isOwner = (user: User | null) => user?.id === discord.id;
+/** Me, or anyone in ADMIN_IDS. They can do everything I can: see the admin pages, approve signatures and deploy. */
+export const isOwner = (user: User | null) => !!user && (user.id === discord.id || ADMIN_IDS.includes(user.id));
 
 const mac = (body: string, key: string | Buffer) => createHmac('sha256', key).update(body).digest();
 
