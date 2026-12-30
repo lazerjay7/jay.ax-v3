@@ -1,13 +1,14 @@
 // The owner's listening, from ListenBrainz: https://listenbrainz.readthedocs.io/en/latest/users/api/
 // Answers are shared between visitors, so a busy day here doesn't mean a busy day there.
 import { Agent, request } from 'node:https';
+import { MUSIC_FROM } from '$app/env/private';
 import { changelog } from '#lib/changelog.ts';
 import { listenbrainz } from '#lib/content.ts';
 import { ranges, type Range, type Recent, type Source, type Top, type Track } from '#lib/music.ts';
 import { animated } from './animated.ts';
 import { appleCover, appleVideo, cover, type Size, type Stored } from './covers.ts';
 import { fromApple, genres, year, type Meta } from './genres.ts';
-import { add, count, newest, type Listen } from './listens.ts';
+import { add, count, newest, page, type Listen } from './listens.ts';
 import { fresh, read, save, stored } from './lookups.ts';
 import { behind, merge, seen } from './plays.ts';
 
@@ -125,14 +126,22 @@ async function turn() {
 	await sleep(at - Date.now());
 }
 
-// When it takes the server for a scraper, it answers with a "Verifying your browser" page, as a 200. Asking more only makes that
-// look right, so everything stops for 2 minutes, then twice as long each time it's still there, up to an hour.
-const REFUSED = 2 * 60_000;
+// While it's fighting off scrapers, it answers anyone now and then with a "Verifying your browser" page, as a 200. That's often
+// gone soon, so everything stops for 30 seconds, then twice as long each time it's still there, up to half an hour.
+const REFUSED = 30_000;
 let refused = { until: 0, wait: REFUSED };
+
+/** The same answer from the copy of the site at MUSIC_FROM. It has them ready, so ListenBrainz only gets asked once for both. */
+async function borrow(what: string) {
+	const res = await fetch(`${MUSIC_FROM}/api/listenbrainz/${what}`, { signal: AbortSignal.timeout(CONNECT) });
+	if (!res.ok) throw new Error(`the other site said ${res.status}`);
+	return res.json();
+}
 
 // ListenBrainz sometimes leaves a request on read, then answers the next one at once.
 // So a silent one is retried on the next turn, but an error or "too many requests" gets some room first.
 async function ask(path: string, body?: unknown) {
+	if (MUSIC_FROM && path.startsWith(mine)) return borrow(path.slice(mine.length));
 	let start = 0;
 	for (let left = 3; ; left--) {
 		let pause = 0;
@@ -145,7 +154,7 @@ async function ask(path: string, body?: unknown) {
 				left = 0;
 				// Any others already on their way don't count as asking again.
 				if (Date.now() >= refused.until) {
-					refused = { until: Date.now() + refused.wait, wait: Math.min(refused.wait * 2, 3600_000) };
+					refused = { until: Date.now() + refused.wait, wait: Math.min(refused.wait * 2, 1800_000) };
 					console.warn(`[music] ListenBrainz wants to verify a browser, so it's left alone until ${new Date(refused.until).toISOString()}`);
 				}
 				throw new Error('ListenBrainz wants to verify a browser');
@@ -173,6 +182,7 @@ async function ask(path: string, body?: unknown) {
 const within = <T>(ms: number, answer: Promise<T>) => Promise.race([answer, sleep(ms).then(() => 'slow' as const)]);
 
 const user = encodeURIComponent(listenbrainz);
+const mine = `user/${user}/`;
 const link = (kind: string, id?: string | null) => (id ? `https://listenbrainz.org/${kind}/${id}/` : undefined);
 const find = (a: Art | null | undefined, size: Size) =>
 	a?.caa_id && a.caa_release_mbid ? cover(a.caa_release_mbid, a.caa_id, size) : null;
@@ -343,18 +353,20 @@ const pace = (playing: boolean) => (playing ? 7 : Date.now() - heard < 60_000 ? 
 // The time is kept because an outage can make this an old answer.
 const playingNow = () =>
 	keep('playing', ({ track }) => pace(!!track), async () => {
-		const track: RawTrack | undefined = (await ask(`user/${user}/playing-now`))?.listens?.[0];
+		const answer = await ask(`${mine}playing-now`);
+		const track: RawTrack | undefined = answer?.listens?.[0];
 		if (track) heard = Date.now();
-		return { got: Date.now(), track };
+		return { got: (answer?.got as number) ?? Date.now(), track }; // a borrowed one says how old it is
 	}).catch(() => null);
 
+const RECENT = 25;
 let down = false; // whether the last try at the history failed
 
 /** The songs before this one. If they're slow to refresh, the last ones do for now, so they never hold up a new song. */
 const history = () =>
 	prompt('history', keepSaved('history', 60, async (): Promise<RawTrack[]> => {
 		try {
-			const listens: Listen[] = (await ask(`user/${user}/listens?count=25`))?.listens ?? [];
+			const listens: Listen[] = (await ask(`${mine}listens?count=${RECENT}`))?.listens ?? [];
 			down = false;
 			// Some of these never showed as playing, so this is the first the site hears of them. Only once it has all the older
 			// ones, though: `sync` starts from the newest it finds.
@@ -382,7 +394,7 @@ const sync = () =>
 		const got: Listen[] = [];
 		for (let page = 0; page < PAGES; page++) {
 			const before = got.at(-1)?.listened_at;
-			const { listens = [] }: { listens?: Listen[] } = (await ask(`user/${user}/listens?count=${PAGE}${before ? `&max_ts=${before + 1}` : ''}`)) ?? {};
+			const { listens = [] }: { listens?: Listen[] } = (await ask(`${mine}listens?count=${PAGE}${before ? `&max_ts=${before + 1}` : ''}`)) ?? {};
 			got.push(...listens); // the last one comes round again, along with any others from that second
 			if (listens.length < PAGE || listens.at(-1)!.listened_at < from) break;
 		}
@@ -437,6 +449,21 @@ async function latest() {
 	if (failure && !played.length) throw failure;
 	const source: Source = down ? 'down' : behind(logged) ? 'behind' : 'synced';
 	return { playing, played, source };
+}
+
+/** Answers `borrow`. Nothing is asked for that this site wouldn't have asked for itself. */
+export async function lend(what: string, params: URLSearchParams) {
+	if (what === 'playing-now') {
+		const now = await playingNow();
+		return now && { got: now.got, listens: now.track ? [now.track] : [] };
+	}
+	if (what !== 'listens') return null;
+	if (Number(params.get('count')) === RECENT) {
+		// An outage here is an outage there too.
+		return (await latest()).source === 'down' ? null : { listens: await history() };
+	}
+	await sync();
+	return { listens: page(PAGE, Number(params.get('max_ts')) || undefined) };
 }
 
 export async function recent(): Promise<Recent> {

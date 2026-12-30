@@ -73,6 +73,7 @@ Copy `.env.example` to `.env` and fill in what you need. Obviously, if you're cl
 | `SITE_HOST` | The address used for Discord login, set by Docker. Defaults to `jay.ax` |
 | `LISTEN` | Where Docker listens. Defaults to `172.17.0.1:8090`. Always include an address: a port on its own opens the site to the internet |
 | `BETA` | Set to `1` on a test copy of the site to label every page "beta", say how its branch compares with `main` on GitHub, and stop new guestbook signatures. If it uses the same Discord app as the real site, being logged in there gets you into its `/admin` too. Leave it out on the real one |
+| `MUSIC_FROM` | Set to the real site's `LISTEN` address on a test copy, such as `http://172.17.0.1:8090`, to get what I'm playing and have played from there instead of asking ListenBrainz twice. Leave it out on the real one |
 | `DATA_DIR` | Where the databases and covers go. Defaults to `data`, and Docker sets its own |
 
 For the Discord parts, make an app in the [developer portal](https://discord.com/developers/applications):
