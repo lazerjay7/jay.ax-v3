@@ -22,6 +22,13 @@ function table() {
 	return db;
 }
 
+/** How many are stored, counting every play of a song. */
+export function total() {
+	let n = 0;
+	attempt(() => { n = (table().prepare('SELECT count(*) AS n FROM listens').get() as { n: number }).n; });
+	return n;
+}
+
 /** When the newest one from ListenBrainz was, in seconds, or 0. */
 export function newest() {
 	let at = 0;

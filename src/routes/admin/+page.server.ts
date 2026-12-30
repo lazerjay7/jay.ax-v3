@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA_DIR } from '$app/env/private';
 import * as book from '#lib/server/guestbook.ts';
+import { total as listens } from '#lib/server/listens.ts';
 import { search } from '#lib/server/lookups.ts';
 import { all } from '#lib/server/plays.ts';
 import { ownerOnly } from '#lib/server/session.ts';
@@ -24,6 +25,7 @@ export const load: PageServerLoad = async ({ cookies, url, setHeaders }) => {
 	const covers = await readdir(join(DATA_DIR, 'covers')).catch(() => []);
 	return {
 		text, total,
+		listens: listens(),
 		signatures: book.everything().map((s) => ({ ...s })),
 		plays: all().map(({ listened_at, track_metadata: m }) => ({ at: listened_at, name: m.track_name, artist: m.artist_name, album: m.release_name ?? '' })),
 		lookups: rows.map(({ key, value, at }) => {
