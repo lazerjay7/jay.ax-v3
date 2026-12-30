@@ -36,6 +36,12 @@ export function newest() {
 	return at;
 }
 
+/** Up to `most` of the ones from ListenBrainz, newest first, from before a time in seconds. */
+export function page(most: number, before = Number.MAX_SAFE_INTEGER): Listen[] {
+	const rows = table().prepare("SELECT at, track FROM listens WHERE at < ? AND json_extract(track, '$.own') IS NULL ORDER BY at DESC LIMIT ?").all(before, most) as { at: number; track: string }[];
+	return rows.map((r) => ({ listened_at: r.at, track_metadata: JSON.parse(r.track) }));
+}
+
 /**
  * Adds listens from ListenBrainz, newest first, or updates them: it can match one to MusicBrainz long after it was played.
  * They're checked against what the site heard for itself, and anything ListenBrainz missed is added too. If it logs one of

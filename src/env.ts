@@ -12,5 +12,7 @@ export const variables = defineEnvVars({
 	BIRTHDAY: { schema: (v: string | undefined) => (/^\d{4}-\d\d-\d\d$/.test(v ?? '') ? v! : '2000-01-01') },
 	// Labels the test site. Fixed when the site is built, so nothing can switch it on afterwards.
 	BETA: { public: true, static: true, schema: (v: string | undefined) => v === '1' },
+	// Another copy of this site to get the listening from, instead of asking ListenBrainz twice.
+	MUSIC_FROM: { schema: optional },
 	DATA_DIR: { schema: (v: string | undefined) => v || 'data' }
 });
