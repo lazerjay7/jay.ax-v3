@@ -13,10 +13,12 @@ export const GET: RequestHandler = async ({ cookies, url, fetch }) => {
 	if (!enabled) error(503, 'Discord login is not set up');
 	const expected = cookies.get('oauth_state');
 	cookies.delete('oauth_state', { path: '/auth/discord' });
+	const back = cookies.get('oauth_for') === 'deploy' ? '/admin/server' : '/#guestbook';
+	cookies.delete('oauth_for', { path: '/auth/discord' });
 	if (!expected || url.searchParams.get('state') !== expected) error(400, 'This login link has expired. Go back and try again.');
 
 	const code = url.searchParams.get('code');
-	if (!code) redirect(302, '/#guestbook'); // they pressed Cancel on Discord. No hard feelings
+	if (!code) redirect(302, back); // they pressed Cancel on Discord. No hard feelings
 
 	const token = await json(await fetch('https://discord.com/api/v10/oauth2/token', {
 		method: 'POST', signal: wait(),
@@ -35,5 +37,5 @@ export const GET: RequestHandler = async ({ cookies, url, fetch }) => {
 
 	// The Discord token is dropped here: only the id and name are kept.
 	setUser(cookies, { id, name: global_name || username });
-	redirect(302, '/#guestbook');
+	redirect(302, back);
 };

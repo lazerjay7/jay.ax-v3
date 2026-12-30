@@ -31,3 +31,4 @@ vite.config.ts.timestamp-*
 
 # Notes to self
 *.local.md
+*.local.json

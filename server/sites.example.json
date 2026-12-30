@@ -1,0 +1,20 @@
+{
+	"routes": "/opt/pelican/traefik",
+	"pelican": "/var/lib/docker/volumes/pelican_pelican-data/_data/database/database.sqlite",
+	"sites": {
+		"jayax": {
+			"title": "jay.ax",
+			"url": "https://jay.ax/",
+			"container": "jayax-site-1",
+			"user": "ubuntu",
+			"repo": "https://github.com/lazerjay7/jay.ax-v3.git",
+			"branch": "main",
+			"source": "https://github.com/lazerjay7/jay.ax-v3",
+			"script": "/home/ubuntu/update-site.sh",
+			"log": "/home/ubuntu/.cache/jayax-update.log",
+			"lock": "/home/ubuntu/.cache/jayax-update.lock",
+			"settings": "/home/ubuntu/jay.ax/.env",
+			"deployed": "/home/ubuntu/.cache/jayax-deployed"
+		}
+	}
+}

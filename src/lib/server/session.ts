@@ -48,6 +48,14 @@ export function getUser(cookies: Cookies): User | null {
 	return user && { id: user.id, name: user.name };
 }
 
+const RECENT = 10 * 60_000;
+
+/** Whether they logged in during the last 10 minutes. A login lasts 30 days, which is too long to trust with a deploy. */
+export function justLoggedIn(cookies: Cookies) {
+	const until = unseal(cookies.get(NAME) ?? '', SESSION_SECRET)?.until ?? 0;
+	return Date.now() - (until - DAYS * 864e5) < RECENT;
+}
+
 /** For the admin pages. Anyone else gets the same answer as a page that doesn't exist, so nobody can tell it does. */
 export function ownerOnly(cookies: Cookies) {
 	if (isOwner(getUser(cookies))) return;

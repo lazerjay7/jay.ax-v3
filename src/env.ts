@@ -14,5 +14,7 @@ export const variables = defineEnvVars({
 	BETA: { public: true, static: true, schema: (v: string | undefined) => v === '1' },
 	// Another copy of this site to get the listening from, instead of asking ListenBrainz twice.
 	MUSIC_FROM: { schema: optional },
+	// Where the server leaves its status for the admin page. See server/README.md.
+	PANEL_DIR: { schema: (v: string | undefined) => v || '/panel' },
 	DATA_DIR: { schema: (v: string | undefined) => v || 'data' }
 });
