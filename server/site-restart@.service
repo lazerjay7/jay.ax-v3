@@ -1,0 +1,19 @@
+[Unit]
+Description=Restarts the container of %i from the admin page
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/site-panel/restart.py %i
+# Runs however it ended, even if it had to be stopped.
+ExecStopPost=/bin/sh -c 'echo "@finished $$EXIT_STATUS"'
+StandardOutput=append:/var/lib/site-panel/public/restart-%i.log
+StandardError=append:/var/lib/site-panel/public/restart-%i.log
+TimeoutStartSec=4min
+# It has to be root to use Docker, and needs nothing else.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes

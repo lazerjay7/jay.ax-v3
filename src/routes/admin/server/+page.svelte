@@ -3,7 +3,7 @@
 	import { refreshAll } from '$app/navigation';
 	import Chart from '#lib/Chart.svelte';
 	import { timezone } from '#lib/content.ts';
-	import type { Container, Log, Site } from '#lib/panel.ts';
+	import type { Container, Job, Log, Site } from '#lib/panel.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -43,13 +43,13 @@
 
 	// --- Logs ---
 
-	type Shown = { site: Site; kind: 'deploy' | 'container'; run: number; next: number; lines: string[]; ended: string | null; lost: boolean };
+	type Shown = { site: Site; kind: Job | 'container'; run: number; next: number; lines: string[]; ended: string | null; lost: boolean };
 	let shown = $state<Shown | null>(null);
 	let terminal = $state<HTMLElement>();
 	let confirming = $state('');
 	let asking = $state('');
 	let problem = $state<{ id: string; words: string } | null>(null);
-	const running = $derived(shown?.kind === 'deploy' && !shown.ended);
+	const running = $derived(!!shown && shown.kind !== 'container' && !shown.ended);
 
 	async function add(text: string) {
 		if (!shown || !text) return;
@@ -59,9 +59,9 @@
 		if (follow && terminal) terminal.scrollTop = terminal.scrollHeight;
 	}
 
-	const fetchLog = async (id: string, from: number, run: number): Promise<Log | null> => {
+	const fetchLog = async (kind: Job, id: string, from: number, run: number): Promise<Log | null> => {
 		try {
-			const res = await fetch(`/admin/server/deploy/${id}?from=${from}&run=${run}`, { signal: AbortSignal.timeout(8000) });
+			const res = await fetch(`/admin/server/${kind}/${id}?from=${from}&run=${run}`, { signal: AbortSignal.timeout(8000) });
 			return res.ok ? await res.json() : null;
 		} catch {
 			return null;
@@ -69,13 +69,14 @@
 	};
 
 	let watching = 0; // goes up each time a different log is opened, which stops the last one
-	async function watch(site: Site) {
+	async function watch(site: Site, kind: Job = 'deploy') {
 		const me = ++watching;
-		shown = { site, kind: 'deploy', run: 0, next: 0, lines: [], ended: null, lost: false };
+		shown = { site, kind, run: 0, next: 0, lines: [], ended: null, lost: false };
+		if (kind === 'restart') tick().then(() => terminal?.closest('section')?.scrollIntoView({ block: 'nearest' })); // it's below the list
 		while (me === watching && shown) {
-			const log = await fetchLog(site.id, shown.next, shown.run);
+			const log = await fetchLog(kind, site.id, shown.next, shown.run);
 			if (me !== watching) return;
-			// Deploying this site restarts the server that's answering, so losing it for a moment is normal.
+			// Deploying or restarting this site restarts the server that's answering, so losing it for a moment is normal.
 			shown.lost = !log;
 			if (log) {
 				if (log.run !== shown.run) shown.lines = [];
@@ -101,13 +102,13 @@
 		if (terminal) terminal.scrollTop = terminal.scrollHeight;
 	}
 
-	async function deploy(site: Site) {
+	async function start(site: Site, kind: Job) {
 		confirming = '';
 		problem = null;
-		asking = site.id;
+		asking = `${kind} ${site.id}`;
 		try {
-			const res = await fetch(`/admin/server/deploy/${site.id}`, { method: 'POST' });
-			if (res.ok) watch(site);
+			const res = await fetch(`/admin/server/${kind}/${site.id}`, { method: 'POST' });
+			if (res.ok) watch(site, kind);
 			else {
 				problem = { id: site.id, words: (await res.json().catch(() => null))?.message ?? "That didn't work." };
 				if (res.status === 401) refreshAll();
@@ -128,7 +129,7 @@
 		// Picks up a deploy that's still going, such as after reloading the page.
 		(async () => {
 			for (const site of data.status?.sites.filter((s) => s.deploys) ?? []) {
-				const log = await fetchLog(site.id, 0, 0);
+				const log = await fetchLog('deploy', site.id, 0, 0);
 				if (log && !log.ended && !shown) return watch(site);
 			}
 		})();
@@ -190,14 +191,15 @@
 						{#if problem?.id === s.id}<p class="wrong" role="alert">{problem.words}</p>{/if}
 					</div>
 					<div class="actions">
-						<button class="button quiet" onclick={() => read(s)}>Site log</button>
+						<button class="button quiet" onclick={() => read(s)}>Log</button>
+						<button class="button quiet" disabled={running || !!asking} onclick={() => start(s, 'restart')}>{asking === `restart ${s.id}` ? 'Restarting...' : 'Restart'}</button>
 						{#if s.deploys}
 							<button class="button quiet" disabled={running} onclick={() => watch(s)}>Last deploy</button>
 							{#if !data.trusted}<a class="button" href="/auth/discord?for=deploy" data-sveltekit-reload>Log in to deploy</a>
 							{:else if confirming === s.id}
-								<button class="button" onclick={() => deploy(s)}>Yes, deploy {s.title}</button>
+								<button class="button" onclick={() => start(s, 'deploy')}>Yes, deploy {s.title}</button>
 								<button class="button quiet" onclick={() => (confirming = '')}>Cancel</button>
-							{:else}<button class="button" disabled={running || !!asking} onclick={() => (confirming = s.id)}>{asking === s.id ? 'Starting...' : 'Deploy'}</button>{/if}
+							{:else}<button class="button" disabled={running || !!asking} onclick={() => (confirming = s.id)}>{asking === `deploy ${s.id}` ? 'Starting...' : 'Deploy'}</button>{/if}
 						{/if}
 					</div>
 				</li>
@@ -207,10 +209,10 @@
 		{#if shown}
 			<section class="log" aria-label="{shown.site.title} {shown.kind} log">
 				<header>
-					<strong><span>///</span> {shown.kind === 'container' ? 'log from' : running ? 'deploying' : 'last deploy of'} {shown.site.title}</strong>
+					<strong><span>///</span> {shown.kind === 'container' ? 'log from' : shown.kind === 'restart' ? (running ? 'restarting' : 'restarted') : running ? 'deploying' : 'last deploy of'} {shown.site.title}</strong>
 					<span role="status">
 						{#if shown.kind === 'container'}last 200 lines
-						{:else if shown.lost}waiting for the site to come back...
+						{:else if shown.lost}waiting for jay.ax to come back...
 						{:else if !shown.ended}running{shown.run ? `, ${ago(shown.run)}` : ''}
 						{:else if shown.ended === '0'}finished
 						{:else if shown.ended === 'never'}never deployed from here

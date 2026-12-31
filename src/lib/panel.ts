@@ -38,5 +38,7 @@ export type Status = {
 /** When, CPU %, memory % and bytes a second. One for each minute of the last day. */
 export type Moment = [at: number, cpu: number, memory: number, traffic: number];
 
-/** Part of a deploy's log. `run` is when it started, `next` is where to carry on reading from. */
+export type Job = 'deploy' | 'restart';
+
+/** Part of a deploy's or restart's log. `run` is when it started, `next` is where to carry on reading from. */
 export type Log = { run: number; text: string; next: number; ended: string | null };
