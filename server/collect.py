@@ -310,7 +310,7 @@ def main():
                 for id, s in sites.items():
                     logs = run("docker", "logs", "--tail", "200", "--timestamps", s["container"])
                     lines = sorted((logs.stdout + logs.stderr).splitlines())  # each starts with the time
-                    write(f"container-{id}.log", "\n".join(line[:2000] for line in lines[-200:]) + "\n")
+                    write(f"container-{id}.log", "\n".join(re.sub(r"\x1b\[[\d;?]*[A-Za-z]", "", line)[:2000] for line in lines[-200:]) + "\n")
             if once:
                 return
             time.sleep(max(1, EVERY - (time.monotonic() - started)))

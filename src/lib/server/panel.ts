@@ -2,10 +2,10 @@ import { open, readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { PANEL_DIR } from '$app/env/private';
-import type { Log, Moment, Status } from '#lib/panel.ts';
+import type { Job, Log, Moment, Status } from '#lib/panel.ts';
 
 // The site can't see Docker or run anything on the server. It has a folder of files it can only read, and a socket that takes
-// the name of a site to deploy and nothing else. Whatever goes wrong in here, that's all there is to misuse.
+// the name of a site to deploy or restart and nothing else. Whatever goes wrong in here, that's all there is to misuse.
 
 const read = async <T>(name: string): Promise<T | null> => {
 	try {
@@ -29,10 +29,11 @@ export async function containerLog(id: string) {
 const MOST = 256 * 1024; // in one answer. There's more if `next` is short of the end
 const STUCK = 25 * 60_000; // systemd stops a deploy at 20 minutes, so by now it was cut off by something like a restart
 
-/** The newest deploy's log, from `from` onwards. Only whole lines, so a letter is never cut in half. */
-export async function deployLog(id: string, from: number, run: number): Promise<Log | null> {
-	if (!(await known(id))?.deploys) return null;
-	const file = await open(join(PANEL_DIR, `deploy-${id}.log`)).catch(() => null);
+/** The newest deploy's or restart's log, from `from` onwards. Only whole lines, so a letter is never cut in half. */
+export async function jobLog(kind: Job, id: string, from: number, run: number): Promise<Log | null> {
+	const site = await known(id);
+	if (!site || (kind === 'deploy' && !site.deploys)) return null;
+	const file = await open(join(PANEL_DIR, `${kind}-${id}.log`)).catch(() => null);
 	if (!file) return { run: 0, text: '', next: 0, ended: 'never' };
 	try {
 		const { size } = await file.stat();
@@ -49,15 +50,16 @@ export async function deployLog(id: string, from: number, run: number): Promise<
 	}
 }
 
-/** Asks for a site to be deployed. Gives the server's one word answer: started, busy, wait, unknown or failed. */
-export async function deploy(id: string) {
-	if (!(await known(id))?.deploys) return 'unknown';
+/** Asks for a site to be deployed, or for its container to be restarted. Gives the server's one word answer: started, busy, wait, unknown or failed. */
+export async function ask(kind: Job, id: string) {
+	const site = await known(id);
+	if (!site || (kind === 'deploy' && !site.deploys)) return 'unknown';
 	return new Promise<string>((done) => {
 		let said = '';
-		const socket = connect(join(PANEL_DIR, 'deploy.sock'), () => socket.write(`${id}\n`));
+		const socket = connect(join(PANEL_DIR, 'deploy.sock'), () => socket.write(kind === 'restart' ? `restart ${id}\n` : `${id}\n`));
 		socket.setTimeout(15_000, () => socket.destroy());
 		socket.on('data', (d) => { if ((said += d).length > 64) socket.destroy(); });
-		socket.on('error', (e) => console.warn("[panel] couldn't ask for a deploy:", e.message));
+		socket.on('error', (e) => console.warn(`[panel] couldn't ask for a ${kind}:`, e.message));
 		socket.on('close', () => done(said.trim() || 'failed'));
 	});
 }
