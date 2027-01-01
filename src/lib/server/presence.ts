@@ -13,6 +13,8 @@ type RawPresence = { user: { id: string }; status: string; activities?: RawActiv
 
 const GATEWAY = 'wss://gateway.discord.gg';
 const INTENTS = (1 << 0) | (1 << 8); // servers, presences
+// The bot is shared with PelicanBot, which decides how it looks. Signing in without a status would show it as online.
+const UNSEEN = { status: 'invisible', since: null, activities: [], afk: false };
 const VERBS: Record<number, string> = { 0: 'Playing', 1: 'Streaming', 2: 'Listening to', 3: 'Watching', 5: 'Competing in' };
 // Wrong token, or settings that need fixing by hand. Retrying can't help, however hopefully it's done.
 const FATAL: Record<number, string> = {
@@ -155,7 +157,8 @@ function follow() {
 			if (session) send(6, { token: DISCORD_BOT_TOKEN, session_id: session, seq });
 			else {
 				seq = null;
-				send(2, { token: DISCORD_BOT_TOKEN, intents: INTENTS, properties: { os: process.platform, browser: 'jay.ax', device: 'jay.ax' } });
+				const properties = { os: process.platform, browser: 'jay.ax', device: 'jay.ax' };
+				send(2, { token: DISCORD_BOT_TOKEN, intents: INTENTS, presence: UNSEEN, properties });
 			}
 		} else if (op === 11) acked = true;
 	}
